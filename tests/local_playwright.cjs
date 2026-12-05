@@ -1,7 +1,6 @@
-// Local pipe driver for machines that have the Node bindings but lack the Python bindings.
+// Pipe driver for the static preview when Python cannot import Playwright.
 // Only the static preview uses HTTP. Driver requests and replies use stdin/stdout.
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const readline = require("node:readline");
 const { pathToFileURL } = require("node:url");
@@ -12,38 +11,19 @@ let browser, page;
 const issues = { external: [], errors: [] };
 
 function installedPlaywright() {
-  const bundled = path.join(os.homedir(), ".cache", "codex-runtimes", "codex-primary-runtime",
-    "dependencies", "node", "node_modules", "playwright");
-  for (const name of ["playwright", "playwright-core", bundled]) {
+  for (const name of ["playwright", "playwright-core"]) {
     try {
-      return require(require.resolve(name));
+      return require(require.resolve(name, {paths: [process.cwd(), __dirname]}));
     } catch (error) {
       if (error.code !== "MODULE_NOT_FOUND") throw error;
     }
   }
-  throw new Error("Install the Python or Node Playwright bindings to run this test.");
-}
-
-function cachedHeadlessShell(pw) {
-  const cache = path.dirname(path.dirname(path.dirname(pw.chromium.executablePath())));
-  const dirs = fs.existsSync(cache) ? fs.readdirSync(cache) : [];
-  const shells = dirs.filter(name => /^chromium_headless_shell-\d+$/.test(name))
-    .sort((a,b) => Number(b.split("-").at(-1)) - Number(a.split("-").at(-1)));
-  for (const name of shells) {
-    for (const relative of ["chrome-headless-shell-win64/chrome-headless-shell.exe",
-        "chrome-linux/headless_shell", "chrome-headless-shell-linux64/chrome-headless-shell",
-        "chrome-headless-shell-mac-arm64/chrome-headless-shell"]) {
-      const executable = path.join(cache, name, relative);
-      if (fs.existsSync(executable)) return executable;
-    }
-  }
+  throw new Error("Install Playwright to run this test: pip install playwright && playwright install chromium");
 }
 
 async function start(launchArgs) {
   const pw = installedPlaywright();
-  const options = fs.existsSync(pw.chromium.executablePath()) ? {} :
-    { executablePath: cachedHeadlessShell(pw) };
-  browser = await pw.chromium.launch({ ...options, args: launchArgs });
+  browser = await pw.chromium.launch({args: launchArgs});
   const context = await browser.newContext({ viewport: { width: 1440, height: 960 },
     acceptDownloads: true, serviceWorkers: "block" });
   await context.route("**/*", async route => {

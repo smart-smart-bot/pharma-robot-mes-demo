@@ -278,16 +278,81 @@
     if (dialog.open) dialog.close();
   }
 
+  function sceneCues(s) {
+    const position = s.manualTransit ? "corridor" : s.location === "booth" ? "airlock" : s.location;
+    const faults = [];
+    if (s.usedFaults.includes("wrong-lot") || s.exception?.kind === "wrong-lot") faults.push("wrong-lot");
+    if (s.materialRecord === "expired" || s.usedFaults.includes("expired-material") || s.exception?.kind === "expired-material") faults.push("expired");
+    if (s.manual || s.usedFaults.includes("robot-stuck")) faults.push("stuck");
+    if (s.usedFaults.includes("clock-drift")) faults.push("clock");
+    let phase = "idle";
+    if (s.manual && position === "corridor") phase = "stuck";
+    else if (s.pending?.type === "handover" || s.location === "booth") phase = "placed";
+    else if (position === "airlock") phase = "place";
+    else if (position === "corridor") phase = "drive";
+    else if (s.completed.includes(4)) phase = "carry";
+    else if (s.step === 4) phase = "scan";
+    else if (s.step === 3) phase = "approach";
+    const handed = s.location === "booth" || s.pending?.type === "handover" ||
+      (s.manualTransit && (s.location === "airlock" || s.location === "booth"));
+    let payload = "shelf";
+    if (s.location === "booth") payload = "booth";
+    else if (handed) payload = "hatch";
+    else if (s.completed.includes(4)) payload = "gripper";
+    const action = s.audit.at(-1)?.action || "";
+    let highlight = "";
+    const tone = s.status === "signature" ? "sign" : "verify";
+    if (s.status === "signature") {
+      if (s.pending?.type === "exception" && s.step <= 4) highlight = "rack";
+      else if (s.pending?.type === "exception" && position === "corridor") highlight = "corridor";
+      else highlight = "booth";
+    } else if (phase === "scan" || phase === "approach") highlight = "rack";
+    else if (phase === "stuck") highlight = "corridor";
+    else if (phase === "place" || phase === "placed") highlight = "booth";
+    else if (/eligibility verified|Material check blocked|Replacement presented/.test(action)) highlight = "rack";
+    else if (/Clock skew|Robot clock reported|Server time confirmed/.test(action)) highlight = "rack";
+    const subject = s.pickSlot || 1;
+    let lot = "LOT-A1234";
+    let expiredKind = "";
+    if (s.exception?.kind === "wrong-lot") lot = "LOT-W4302";
+    else if (s.materialRecord === "expired") {
+      lot = "LOT-E1379";
+      expiredKind = "record";
+    } else if (faults.includes("expired")) expiredKind = "scan";
+    let wrongSlot = 0;
+    if (faults.includes("wrong-lot")) {
+      wrongSlot = s.exception?.kind === "wrong-lot" || s.status === "rejected" || subject === 1 ? subject : subject - 1;
+    }
+    let expiredSlot = 0;
+    if (faults.includes("expired")) {
+      expiredSlot = s.exception?.kind === "expired-material" || expiredKind === "record" || subject === 1 ? subject : subject - 1;
+    }
+    return {position, faults, phase, payload, highlight, tone, lot, expiredKind, subject, wrongSlot, expiredSlot};
+  }
+
   function renderPlantView(s) {
     $("map-toggle").setAttribute("aria-pressed", String(!architecture));
     $("arch-toggle").setAttribute("aria-pressed", String(architecture));
     $("plant-views").hidden = architecture;
     $("architecture-graphic").hidden = !architecture;
-    const position = s.manualTransit ? "corridor" : s.location === "booth" ? "airlock" : s.location;
+    const cues = sceneCues(s);
+    const position = cues.position;
     const materialPosition = s.pending?.type === "handover" ? "passthrough" : s.location;
     const robotSlot = s.robotSlot || 1;
-    $("plant-views").dataset.robotPosition = position;
-    $("plant-views").dataset.robotSlot = robotSlot;
+    const plant = $("plant-views");
+    plant.dataset.robotPosition = position;
+    plant.dataset.robotSlot = robotSlot;
+    plant.dataset.phase = cues.phase;
+    plant.dataset.payload = cues.payload;
+    plant.dataset.faults = cues.faults.join(",");
+    plant.dataset.highlight = cues.highlight;
+    plant.dataset.tone = cues.tone;
+    plant.dataset.fast = fast ? "1" : "0";
+    plant.dataset.lot = cues.lot;
+    plant.dataset.expiredKind = cues.expiredKind;
+    plant.dataset.subjectSlot = String(cues.subject);
+    plant.dataset.wrongSlot = String(cues.wrongSlot);
+    plant.dataset.expiredSlot = String(cues.expiredSlot);
     const containerSlot = s.completed.includes(4) ? robotSlot : s.pickSlot;
     const latest = s.audit.at(-1);
     window.renderPlant({step: s.step, position, materialPosition, robotSlot, containerSlot, pickSlot: s.pickSlot, status: s.status,

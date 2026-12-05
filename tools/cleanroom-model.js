@@ -1,102 +1,211 @@
 import {
-  BoxGeometry, BufferGeometry, CanvasTexture, CylinderGeometry, Float32BufferAttribute,
-  Group, InstancedMesh, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D,
-  PlaneGeometry, SRGBColorSpace
-} from "../vendor-src/three/build/three.module.js";
+  BoxGeometry, BufferGeometry, CanvasTexture, CircleGeometry, Color, CylinderGeometry,
+  DoubleSide, Float32BufferAttribute, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial,
+  PlaneGeometry, RepeatWrapping, SphereGeometry, SRGBColorSpace, TorusGeometry,
+} from "three";
 
-function finish(color, roughness = 0.52, metalness = 0) {
-  return new MeshStandardMaterial({ color, roughness, metalness });
+// Shared layout for the room and the animator. Distances are metres.
+export const LAYOUT = {
+  slotX: {1: -3.16, 2: -2.38, 3: -3.9, 4: -2.72},
+  rackZ: 0.42,
+  rackYaw: Math.PI,
+  drumZ: -1.3,
+  drumY: 0.74,
+  upperDrumY: 1.52,
+  corridor: {x: 0.12, z: 1.62, yaw: Math.PI / 2},
+  airlock: {x: 2.62, z: 0.12, yaw: Math.PI},
+  hatch: {x: 2.62, y: 0.98, z: -0.46},
+  boothDrum: {x: 2.72, y: 0.86, z: -1.42},
+};
+
+// Nine n/w symbols, bar first. Values used by the batch labels match Code 39.
+const CODE39 = {
+  "*": "nwnnwnwnn", "-": "nwnnnwnwn",
+  0: "nnnwwnwnn", 1: "wnnwnnnwn", 2: "nnwwnnnwn", 3: "wnwwnnnnn",
+  4: "nnnwwnnwn", 5: "wnnwwnnnn", 6: "nnwwwnnnn", 7: "nnnwnnwwn",
+  8: "wnnwnnwwn", 9: "nnwwnnwwn",
+  A: "wnnnnwnwn", B: "nnwnnwnwn", D: "nnnnwwnwn", E: "wnnwnwnnn",
+  K: "wnnnnnwwn", L: "nnwnnnwwn", O: "wnnnwnnwn", T: "nnnnwnwwn",
+  W: "wwwnnnnnn",
+};
+
+function codeValue(pattern) {
+  let value = 0;
+  for (const mark of pattern) value = (value << 1) | (mark === "w" ? 1 : 0);
+  return value;
 }
 
-function artwork(width, height, paint) {
+function paintBarcode(ctx, text, x, y, barHeight) {
+  ctx.fillStyle = "#142226";
+  let cursor = x;
+  const full = `*${text}*`;
+  for (const symbol of full) {
+    const pattern = CODE39[symbol];
+    if (!pattern) continue;
+    const bits = codeValue(pattern);
+    for (let bit = 8; bit >= 0; bit--) {
+      const width = bits & (1 << bit) ? 2.4 : 1;
+      if (bit % 2 === 0) ctx.fillRect(cursor, y, width, barHeight);
+      cursor += width;
+    }
+    cursor += 1.2;
+  }
+  return cursor;
+}
+
+function makeTexture(width, height, paint) {
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
   paint(canvas.getContext("2d"), width, height);
   const texture = new CanvasTexture(canvas);
   texture.colorSpace = SRGBColorSpace;
-  texture.anisotropy = 4;
+  texture.anisotropy = 8;
   return texture;
 }
 
-// The top of the drawing is the back of the room (negative Z).
-function floorArtwork() {
-  return artwork(960, 580, (ctx, w, h) => {
-    ctx.fillStyle = "#c2d4d4";
+function labelTexture({lot, title, titleColor, band}) {
+  return makeTexture(512, 288, (ctx, w, h) => {
+    ctx.fillStyle = "#f7f4ea";
     ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = "#b4cecb";
-    ctx.fillRect(14, 12, 300, 245);
-    ctx.fillStyle = "#c4d9dd";
-    ctx.fillRect(591, 12, 356, 245);
-    ctx.strokeStyle = "#a9bfc0";
-    ctx.lineWidth = 0.9;
-    ctx.beginPath();
-    for (let x = 0; x < w; x += 120) { ctx.moveTo(x, 0); ctx.lineTo(x, h); }
-    for (let y = 10; y < h; y += 116) { ctx.moveTo(0, y); ctx.lineTo(w, y); }
-    ctx.stroke();
-
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = "#4e8583";
-    ctx.strokeRect(17, 14, 294, 240);
-    ctx.strokeStyle = "#56878c";
-    ctx.strokeRect(594, 14, 350, 240);
-    ctx.strokeStyle = "#f2edcc";
-    ctx.lineWidth = 5;
-    for (const y of [297, 421]) {
-      ctx.beginPath(); ctx.moveTo(28, y); ctx.lineTo(930, y); ctx.stroke();
-    }
-    // Directional arrows identify the open transport lane even in the static view.
-    ctx.fillStyle = "#f4f3dc";
-    for (const x of [100, 430, 710]) {
-      ctx.beginPath();
-      ctx.moveTo(x, 347); ctx.lineTo(x + 16, 359); ctx.lineTo(x, 371);
-      ctx.lineTo(x + 6, 359); ctx.closePath(); ctx.fill();
-    }
-    ctx.fillStyle = "#34666c";
-    ctx.font = "bold 24px Arial, sans-serif";
-    ctx.fillText("GMP  /  TRANSFER LANE", 40, 493);
+    ctx.fillStyle = band;
+    ctx.fillRect(0, 0, w, 52);
+    ctx.fillStyle = titleColor;
+    ctx.font = "700 28px Arial, sans-serif";
+    ctx.fillText(title, 18, 36);
+    ctx.fillStyle = "#17343a";
+    ctx.font = "700 46px Arial, sans-serif";
+    ctx.fillText(lot, 18, 112);
+    ctx.font = "600 22px Arial, sans-serif";
+    ctx.fillStyle = "#3d5552";
+    ctx.fillText("API-X powder   2.00 kg", 18, 148);
+    paintBarcode(ctx, lot, 18, 176, 78);
+    ctx.fillStyle = "#5c706c";
+    ctx.font = "600 16px Arial, sans-serif";
+    ctx.fillText("FICTIONAL LOT", 18, 274);
   });
 }
 
-function stationSign(title) {
-  return artwork(512, 88, (ctx, w, h) => {
-    ctx.fillStyle = "#173c44"; ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = "#47d3bf"; ctx.fillRect(0, 0, 12, h);
-    ctx.fillStyle = "#ffffff"; ctx.font = "bold 50px Arial, sans-serif";
+function signTexture(title) {
+  return makeTexture(512, 96, (ctx, w, h) => {
+    ctx.fillStyle = "#14383a";
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = "#8ee0c8";
+    ctx.fillRect(0, 0, 12, h);
+    ctx.fillStyle = "#f4fffb";
+    ctx.font = "700 54px Arial, sans-serif";
     ctx.textBaseline = "middle";
-    ctx.fillText(title, 30, h / 2 + 2, w - 54);
+    ctx.fillText(title, 28, h / 2 + 2);
   });
 }
 
-function drumLabel() {
-  return artwork(256, 150, (ctx, w, h) => {
-    ctx.fillStyle = "#f4f6ec"; ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = "#125853"; ctx.fillRect(0, 0, w, 14);
-    ctx.fillStyle = "#152e35"; ctx.font = "bold 34px Arial, sans-serif";
-    ctx.fillText("LOT-A1234", 17, 54);
-    // Code 39. Each symbol alternates bars and spaces, starting with a bar.
-    const codes = { "*": 0x094, L: 0x043, O: 0x112, T: 0x016, "-": 0x085,
-      A: 0x109, 1: 0x121, 2: 0x061, 3: 0x160, 4: 0x031 };
-    let x = 19;
-    for (const symbol of "*LOT-A1234*") {
-      for (let bit = 8; bit >= 0; bit--) {
-        const width = codes[symbol] & (1 << bit) ? 3 : 1;
-        if (bit % 2 === 0) ctx.fillRect(x, 68, width, 63);
-        x += width;
-      }
-      x++;
+function floorTexture() {
+  return makeTexture(1024, 1024, (ctx, w, h) => {
+    ctx.fillStyle = "#c5cfca";
+    ctx.fillRect(0, 0, w, h);
+    const image = ctx.getImageData(0, 0, w, h);
+    const data = image.data;
+    let seed = 7919;
+    const rand = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+    for (let i = 0; i < data.length; i += 16) {
+      const speck = (rand() - 0.48) * 22;
+      data[i] = Math.max(0, Math.min(255, data[i] + speck));
+      data[i + 1] = Math.max(0, Math.min(255, data[i + 1] + speck + 2));
+      data[i + 2] = Math.max(0, Math.min(255, data[i + 2] + speck));
+    }
+    ctx.putImageData(image, 0, 0);
+    ctx.strokeStyle = "rgba(255,255,255,0.22)";
+    ctx.lineWidth = 2;
+    for (let x = 0; x <= w; x += 128) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, h);
+      ctx.stroke();
+    }
+    for (let y = 0; y <= h; y += 128) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+      ctx.stroke();
     }
   });
 }
 
-// A shared, chamfered shell gives the vehicle a bumper profile in plan view.
+function wallTexture() {
+  const texture = makeTexture(256, 256, (ctx, w, h) => {
+    const gradient = ctx.createLinearGradient(0, 0, 0, h);
+    gradient.addColorStop(0, "#f7faf8");
+    gradient.addColorStop(1, "#e7eeea");
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = "rgba(120, 140, 136, 0.35)";
+    ctx.fillRect(0, 0, 3, h);
+    ctx.fillRect(w - 3, 0, 3, h);
+    ctx.fillStyle = "rgba(255,255,255,0.65)";
+    ctx.fillRect(3, 0, 2, h);
+    ctx.fillStyle = "rgba(90, 110, 106, 0.28)";
+    ctx.fillRect(0, h - 8, w, 8);
+  });
+  texture.wrapS = texture.wrapT = RepeatWrapping;
+  return texture;
+}
+
+function screenTexture(text, sub) {
+  return makeTexture(256, 128, (ctx, w, h) => {
+    ctx.fillStyle = "#10281f";
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = "#b6f3c4";
+    ctx.font = "700 42px Arial, sans-serif";
+    ctx.fillText(text, 16, 58);
+    ctx.fillStyle = "#8fb9a4";
+    ctx.font = "600 20px Arial, sans-serif";
+    ctx.fillText(sub, 16, 96);
+  });
+}
+
+function clockTexture() {
+  return makeTexture(640, 320, (ctx, w, h) => {
+    ctx.fillStyle = "#3a2408";
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = "#ffd27a";
+    ctx.lineWidth = 10;
+    ctx.strokeRect(8, 8, w - 16, h - 16);
+    ctx.fillStyle = "#ffe3a6";
+    ctx.font = "700 64px Arial, sans-serif";
+    ctx.fillText("CLOCK DRIFT", 36, 110);
+    ctx.font = "700 72px Arial, sans-serif";
+    ctx.fillText("ROBOT +07:00", 36, 210);
+    ctx.font = "600 36px Arial, sans-serif";
+    ctx.fillStyle = "#ffd9a0";
+    ctx.fillText("Server time kept", 36, 270);
+  });
+}
+
+function expiredFlagTexture() {
+  return makeTexture(384, 160, (ctx, w, h) => {
+    ctx.fillStyle = "#a32018";
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = "#fff6f2";
+    ctx.font = "800 64px Arial, sans-serif";
+    ctx.textBaseline = "middle";
+    ctx.fillText("EXPIRED", 24, h / 2 + 2);
+  });
+}
+
+function finish(color, roughness, metalness, map) {
+  return new MeshStandardMaterial({
+    color, roughness, metalness, map: map || null, envMapIntensity: metalness > 0.4 ? 1.05 : 0.72,
+  });
+}
+
 function chassisGeometry() {
-  const outline = [[-.41, -.5], [.41, -.5], [.5, -.36], [.5, .36],
-    [.41, .5], [-.41, .5], [-.5, .36], [-.5, -.36]];
+  const outline = [[-.46, -.58], [.46, -.58], [.56, -.42], [.56, .42],
+    [.46, .58], [-.46, .58], [-.56, .42], [-.56, -.42]];
   const points = [];
   const put = ([x, z], y) => points.push(x, y, z);
   for (let i = 0; i < outline.length; i++) {
-    const a = outline[i], b = outline[(i + 1) % outline.length];
+    const a = outline[i];
+    const b = outline[(i + 1) % outline.length];
     put([0, 0], .5); put(b, .5); put(a, .5);
     put([0, 0], -.5); put(a, -.5); put(b, -.5);
     put(a, -.5); put(a, .5); put(b, -.5);
@@ -108,157 +217,411 @@ function chassisGeometry() {
   return geometry;
 }
 
-export function buildCleanroom(scene) {
-  const cube = new BoxGeometry(1, 1, 1);
-  const round = new CylinderGeometry(0.5, 0.5, 1, 24);
-  const plane = new PlaneGeometry(1, 1);
-  const shell = chassisGeometry();
-  const white = finish(0xe4eeeb);
-  const panel = finish(0xabbfbe);
-  const steel = finish(0x829ba0, .34, .36);
-  const dark = finish(0x263e46, .52, .12);
-  const teal = finish(0x087d7c, .36, .16);
-  const glass = finish(0x477784, .19, .16);
-  const rubber = finish(0x263038, .82);
-  const warm = finish(0xe7b74b);
-  const lens = new MeshBasicMaterial({ color: 0x77efd9 });
-  const strip = new MeshBasicMaterial({ color: 0xf5fffb });
-  const printed = (map) => new MeshBasicMaterial({ map });
-  const drumPrint = printed(drumLabel());
-  const floor = finish(0xffffff, .27, .06);
-  floor.map = floorArtwork();
+function zoneCage(width, depth, color) {
+  const group = new Group();
+  const material = new MeshBasicMaterial({color, transparent: true, opacity: 0.9});
+  const postMat = new MeshBasicMaterial({color, transparent: true, opacity: 0.55});
+  const pad = new Mesh(new PlaneGeometry(width, depth), new MeshBasicMaterial({
+    color, transparent: true, opacity: 0.16, depthWrite: false,
+  }));
+  pad.rotation.x = -Math.PI / 2;
+  pad.position.y = 0.012;
+  group.add(pad);
+  const bar = (x, y, z, w, h, d, mat) => {
+    const mesh = new Mesh(new BoxGeometry(w, h, d), mat);
+    mesh.position.set(x, y, z);
+    group.add(mesh);
+  };
+  const t = 0.03;
+  bar(0, 0.02, -depth / 2, width, 0.012, t, material);
+  bar(0, 0.02, depth / 2, width, 0.012, t, material);
+  bar(-width / 2, 0.02, 0, t, 0.012, depth, material);
+  bar(width / 2, 0.02, 0, t, 0.012, depth, material);
+  for (const x of [-width / 2, width / 2]) {
+    for (const z of [-depth / 2, depth / 2]) bar(x, 0.42, z, 0.02, 0.84, 0.02, postMat);
+  }
+  group.visible = false;
+  return group;
+}
 
-  const room = new Group();
-  room.name = "Cleanroom";
-  scene.add(room);
-  // Combine the many repeated shelf, cabinet and drum parts into one draw
-  // call per geometry/material pair. The AMR stays independent for animation.
-  const pieces = new Map();
-  const pose = new Object3D();
-  function part(geometry, material, x, y, z, w, h, d, rx = 0, ry = 0) {
-    let materials = pieces.get(geometry);
-    if (!materials) pieces.set(geometry, materials = new Map());
-    let transforms = materials.get(material);
-    if (!transforms) materials.set(material, transforms = []);
-    pose.position.set(x, y, z);
-    pose.rotation.set(rx, ry, 0);
-    pose.scale.set(w, h, d);
-    pose.updateMatrix();
-    transforms.push(pose.matrix.clone());
-  }
-  const box = (mat, x, y, z, w, h, d) => part(cube, mat, x, y, z, w, h, d);
-  const cylinder = (mat, x, y, z, diameter, h) =>
-    part(round, mat, x, y, z, diameter, h, diameter);
-  const decal = (mat, x, y, z, w, h) => part(plane, mat, x, y, z, w, h, 1);
-  function sign(title, x, y, z, width) {
-    decal(printed(stationSign(title)), x, y, z, width, width * 88 / 512);
-  }
+function addMesh(parent, geometry, material, x, y, z, cast = true) {
+  const mesh = new Mesh(geometry, material);
+  mesh.position.set(x, y, z);
+  mesh.castShadow = cast;
+  mesh.receiveShadow = cast;
+  parent.add(mesh);
+  return mesh;
+}
 
-  box(dark, 0, -.15, 0, 9.68, .24, 5.88);
-  box(steel, 0, -.045, 0, 9.6, .09, 5.8);
-  part(plane, floor, 0, .002, 0, 9.6, 5.8, 1, -Math.PI / 2);
-  box(white, 0, 1.35, -2.9, 9.65, 2.7, .13);
-  box(white, -4.8, .91, -.75, .13, 1.82, 4.32);
-  box(panel, 0, .12, -2.81, 9.6, .24, .08);
-  box(panel, -4.71, .12, -.75, .08, .24, 4.32);
-  for (let x = -4.12; x < 4.8; x += 1.2) box(panel, x, 1.44, -2.828, .014, 2.4, .016);
-  box(steel, 0, 2.68, -2.83, 9.68, .085, .28);
-  for (const x of [-3.15, 0, 3.15]) {
-    box(panel, x, 2.61, -2.67, 1.94, .09, .26);
-    box(strip, x, 2.6, -2.526, 1.78, .052, .02);
-  }
+function buildDrum(materials, maps, lotMap) {
+  const drum = new Group();
+  const body = addMesh(drum, new CylinderGeometry(0.22, 0.22, 0.5, 24), materials.hdpe, 0, 0, 0);
+  addMesh(drum, new CylinderGeometry(0.232, 0.232, 0.05, 24), materials.accent, 0, 0.24, 0);
+  addMesh(drum, new CylinderGeometry(0.232, 0.232, 0.04, 24), materials.steel, 0, -0.24, 0);
+  addMesh(drum, new CylinderGeometry(0.2, 0.2, 0.035, 20), materials.lid, 0, 0.28, 0);
+  const label = addMesh(drum, new PlaneGeometry(0.34, 0.2), materials.label.clone(), 0, 0.02, 0.236, false);
+  label.material.map = lotMap;
+  label.castShadow = false;
+  drum.userData.body = body;
+  drum.userData.label = label;
+  drum.userData.maps = maps;
+  return drum;
+}
 
-  // Material rack with stainless uprights and two inventory shelves.
-  for (const x of [-4.3, -1.76]) {
-    for (const z of [-2.38, -1.45]) {
-      box(steel, x, 1.05, z, .085, 2.1, .085);
-      box(dark, x, .06, z, .15, .12, .15);
-    }
-  }
-  for (const y of [.28, 1.12, 2.04]) {
-    box(steel, -3.03, y, -1.91, 2.66, .095, 1.06);
-    box(dark, -3.03, y, -1.367, 2.65, .107, .045);
-  }
-  sign("RACK A", -3.03, 2.055, -1.332, 1.32);
-  function addDrum(x, bottom, z) {
-    cylinder(white, x, bottom + .31, z, .55, .58);
-    for (const y of [.035, .55]) cylinder(steel, x, bottom + y, z, .57, .04);
-    cylinder(teal, x, bottom + .611, z, .58, .066);
-    cylinder(panel, x, bottom + .649, z, .35, .017);
-    decal(drumPrint, x, bottom + .31, z + .28, .35, .215);
-  }
-  for (const x of [-3.86, -3.04, -2.22]) addDrum(x, .335, -1.82);
-  for (const x of [-3.86, -2.22]) addDrum(x, 1.17, -1.82);
+function buildArm(parent, materials) {
+  const mount = new Group();
+  mount.position.set(0, 0.5, 0.02);
+  parent.add(mount);
+  const j1 = new Group();
+  mount.add(j1);
+  addMesh(j1, new CylinderGeometry(0.1, 0.12, 0.16, 20), materials.joint, 0, 0.08, 0);
+  const j2 = new Group();
+  j2.position.y = 0.18;
+  j1.add(j2);
+  addMesh(j2, new SphereGeometry(0.09, 18, 14), materials.joint, 0, 0, 0);
+  const upper = addMesh(j2, new CylinderGeometry(0.07, 0.06, 0.42, 16), materials.shell, 0, 0, 0.21);
+  upper.rotation.x = Math.PI / 2;
+  upper.position.z = 0.22;
+  const j3 = new Group();
+  j3.position.z = 0.44;
+  j2.add(j3);
+  addMesh(j3, new SphereGeometry(0.075, 16, 12), materials.joint, 0, 0, 0);
+  const fore = addMesh(j3, new CylinderGeometry(0.055, 0.046, 0.36, 16), materials.shell, 0, 0, 0.18);
+  fore.rotation.x = Math.PI / 2;
+  const j4 = new Group();
+  j4.position.z = 0.36;
+  j3.add(j4);
+  addMesh(j4, new CylinderGeometry(0.048, 0.048, 0.09, 14), materials.joint, 0, 0, 0.045);
+  const j5 = new Group();
+  j5.position.z = 0.1;
+  j4.add(j5);
+  addMesh(j5, new SphereGeometry(0.055, 14, 12), materials.accent, 0, 0, 0);
+  const j6 = new Group();
+  j6.position.z = 0.08;
+  j5.add(j6);
+  const palm = addMesh(j6, new BoxGeometry(0.12, 0.055, 0.09), materials.joint, 0, 0, 0.06);
+  palm.castShadow = true;
+  const fingerGeo = new BoxGeometry(0.02, 0.032, 0.11);
+  const fingerL = addMesh(j6, fingerGeo, materials.shell, -0.045, 0, 0.14);
+  const fingerR = addMesh(j6, fingerGeo, materials.shell, 0.045, 0, 0.14);
+  const cameraMount = new Group();
+  cameraMount.position.set(0, 0.045, 0.02);
+  j6.add(cameraMount);
+  addMesh(cameraMount, new BoxGeometry(0.045, 0.03, 0.04), materials.lensBody, 0, 0, 0, false);
+  addMesh(cameraMount, new CylinderGeometry(0.012, 0.012, 0.012, 12), materials.lens, 0, 0, 0.024, false)
+    .rotation.x = Math.PI / 2;
+  return {j1, j2, j3, j4, j5, j6, fingerL, fingerR, grip: j6};
+}
 
-  // Closed airlock door with a vision panel and occupancy lamp.
-  box(steel, -.05, 1.055, -2.76, 1.44, 2.11, .18);
-  box(panel, -.05, 1.035, -2.647, 1.28, 2.07, .062);
-  box(dark, -.05, 1.53, -2.605, .72, .63, .05);
-  box(glass, -.05, 1.53, -2.571, .625, .532, .03);
-  box(steel, .41, .96, -2.56, .08, .31, .10);
-  box(dark, .89, 1.22, -2.78, .19, .34, .08);
-  box(lens, .89, 1.29, -2.732, .115, .075, .023);
-  sign("AIRLOCK", -.05, 2.32, -2.81, 1.28);
-
-  // A recessed pass-through sits over the weigh bench, flanked by its frame.
-  box(white, 2.91, .51, -1.98, 3.0, .98, 1.11);
-  box(dark, 2.91, .07, -1.99, 2.92, .14, 1.08);
-  for (const x of [1.95, 2.91, 3.87]) {
-    box(panel, x, .54, -1.412, .91, .75, .044);
-    box(steel, x, .79, -1.373, .26, .036, .05);
-  }
-  box(steel, 2.91, 1.035, -1.95, 3.15, .12, 1.26);
-  box(panel, 2.92, 1.69, -2.65, 2.75, 1.34, .30);
-  box(dark, 2.92, 1.71, -2.48, 2.47, .94, .06);
-  box(glass, 2.92, 1.71, -2.432, 2.29, .78, .043);
-  box(steel, 2.92, 1.71, -2.397, .046, .80, .04);
-  for (const x of [1.46, 4.36]) box(white, x, 1.67, -2.02, .11, 1.22, .98);
-  box(white, 2.91, 2.30, -2.02, 3.15, .24, 1.10);
-  box(strip, 2.91, 2.163, -1.62, 2.70, .025, .10);
-  sign("WEIGH BOOTH", 2.91, 2.305, -1.456, 1.77);
-  cylinder(dark, 2.71, 1.118, -1.81, .77, .047);
-  cylinder(steel, 2.71, 1.154, -1.81, .70, .032);
-  box(dark, 3.55, 1.27, -1.81, .43, .29, .16);
-  box(lens, 3.55, 1.29, -1.71, .32, .12, .01);
-
-  for (const [geometry, materials] of pieces) {
-    for (const [material, transforms] of materials) {
-      const mesh = new InstancedMesh(geometry, material, transforms.length);
-      transforms.forEach((matrix, i) => mesh.setMatrixAt(i, matrix));
-      mesh.castShadow = geometry !== plane;
-      mesh.receiveShadow = !material.isMeshBasicMaterial;
-      room.add(mesh);
-    }
-  }
-
+function buildRobot(materials, maps) {
   const robot = new Group();
   robot.name = "AMR-01";
-  robot.position.set(-2, 0, .62);
-  room.add(robot);
-  function robotPart(geometry, mat, x, y, z, w, h, d) {
-    const mesh = new Mesh(geometry, mat);
-    mesh.position.set(x, y, z);
-    mesh.scale.set(w, h, d);
-    mesh.castShadow = geometry !== plane;
-    mesh.receiveShadow = geometry !== plane;
-    robot.add(mesh);
-    return mesh;
-  }
-  for (const x of [-.48, .46]) {
-    for (const z of [-.42, .42]) {
-      robotPart(round, rubber, x, .18, z, .34, .13, .34).rotation.x = Math.PI / 2;
+  const wheelGeo = new CylinderGeometry(0.105, 0.105, 0.06, 18);
+  const wheels = [];
+  for (const x of [-0.32, 0.32]) {
+    for (const z of [-0.28, 0.3]) {
+      const wheel = addMesh(robot, wheelGeo, materials.rubber, x, 0.105, z);
+      wheel.rotation.z = Math.PI / 2;
+      wheels.push(wheel);
     }
   }
-  robotPart(shell, rubber, 0, .245, 0, 1.65, .20, .99);
-  robotPart(shell, teal, 0, .393, 0, 1.60, .14, .96);
-  robotPart(shell, white, -.015, .538, 0, 1.59, .16, .94);
-  robotPart(shell, panel, -.02, .635, 0, 1.47, .05, .86);
-  robotPart(round, steel, -.23, .707, 0, .54, .11, .54);
-  robotPart(round, dark, -.23, .770, 0, .41, .025, .41);
-  robotPart(round, warm, .27, .677, -.29, .10, .041, .10);
-  robotPart(round, dark, .50, .736, 0, .23, .15, .23);
-  robotPart(round, lens, .50, .778, 0, .238, .029, .238);
-  robotPart(cube, lens, .805, .40, 0, .018, .042, .47);
-  robotPart(plane, printed(stationSign("AMR-01")), -.25, .517, .477, .61, .105, 1);
-  return { robot };
+  const shell = chassisGeometry();
+  const base = addMesh(robot, shell, materials.rubber, 0, 0.2, 0.02);
+  base.scale.set(0.92, 0.16, 0.78);
+  const deck = addMesh(robot, shell, materials.shell, 0, 0.34, 0.02);
+  deck.scale.set(0.86, 0.12, 0.72);
+  const stripe = addMesh(robot, shell, materials.accent, 0, 0.4, 0.02);
+  stripe.scale.set(0.84, 0.035, 0.7);
+  addMesh(robot, new CylinderGeometry(0.11, 0.11, 0.035, 20), materials.joint, 0.02, 0.45, 0.16);
+  addMesh(robot, new CylinderGeometry(0.07, 0.07, 0.02, 16), materials.lens, 0.02, 0.47, 0.16, false);
+  const housing = addMesh(robot, new BoxGeometry(0.16, 0.08, 0.1), materials.lensBody, 0, 0.34, 0.48, false);
+  housing.castShadow = true;
+  const eye = addMesh(robot, new CylinderGeometry(0.028, 0.028, 0.02, 14), materials.lens, 0, 0.34, 0.535, false);
+  eye.rotation.x = Math.PI / 2;
+  const plate = addMesh(robot, new PlaneGeometry(0.34, 0.07), new MeshBasicMaterial({map: maps.amr}), 0.0, 0.33, 0.5, false);
+  plate.castShadow = false;
+  const arm = buildArm(robot, materials);
+  const carried = buildDrum(materials, maps, maps.good);
+  carried.scale.set(0.72, 0.72, 0.72);
+  carried.position.set(0, -0.02, 0.24);
+  carried.visible = false;
+  arm.grip.add(carried);
+  const beacon = new Group();
+  beacon.position.set(0.24, 0.62, -0.34);
+  robot.add(beacon);
+  addMesh(beacon, new CylinderGeometry(0.02, 0.02, 0.28, 10), materials.joint, 0, 0.14, 0);
+  const lamp = addMesh(beacon, new SphereGeometry(0.055, 16, 12), materials.beacon, 0, 0.32, 0, false);
+  const glow = addMesh(beacon, ConeGeometrySafe(), materials.glow, 0, 0.46, 0, false);
+  glow.scale.set(1.4, 1.6, 1.4);
+  glow.visible = false;
+  const ring = addMesh(robot, new TorusGeometry(0.62, 0.025, 8, 28), materials.beacon, 0, 0.025, 0.02, false);
+  ring.rotation.x = Math.PI / 2;
+  ring.visible = false;
+  const clock = addMesh(robot, new PlaneGeometry(0.92, 0.46), new MeshBasicMaterial({
+    map: maps.clock, transparent: true,
+  }), 0, 1.48, -0.05, false);
+  clock.visible = false;
+  const shadowDisc = new Mesh(new CircleGeometry(0.62, 28), new MeshBasicMaterial({
+    color: 0x14201e, transparent: true, opacity: 0.22, depthWrite: false,
+  }));
+  shadowDisc.rotation.x = -Math.PI / 2;
+  shadowDisc.position.set(0, 0.012, 0.02);
+  shadowDisc.castShadow = false;
+  robot.add(shadowDisc);
+  const perception = new Group();
+  perception.position.set(-0.34, 1.05, -0.05);
+  robot.add(perception);
+  addMesh(robot, new CylinderGeometry(0.025, 0.032, 0.78, 12), materials.joint, -0.34, 0.68, -0.05);
+  addMesh(perception, new BoxGeometry(0.08, 0.05, 0.06), materials.lensBody, 0, 0, 0, false);
+  addMesh(perception, new CylinderGeometry(0.018, 0.018, 0.015, 12), materials.lens, 0, 0, 0.04, false).rotation.x = Math.PI / 2;
+  return {robot, wheels, arm, carried, lamp, glow, ring, clock, perception};
+}
+
+function ConeGeometrySafe() {
+  return new CylinderGeometry(0.001, 0.16, 0.42, 12, 1, true);
+}
+
+function buildRoom(parent, materials, maps) {
+  const floorMap = maps.floor;
+  floorMap.wrapS = floorMap.wrapT = RepeatWrapping;
+  floorMap.repeat.set(4, 4);
+  const floorMat = finish(0xffffff, 0.22, 0.08, floorMap);
+  const floor = addMesh(parent, new PlaneGeometry(16, 14), floorMat, 0, 0, 0.2, false);
+  floor.rotation.x = -Math.PI / 2;
+  floor.receiveShadow = true;
+  const apron = (x, z, w, d, color, roughness = 0.34) => {
+    const mesh = addMesh(parent, new PlaneGeometry(w, d), finish(color, roughness, 0.04), x, 0.006, z, false);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.receiveShadow = true;
+    return mesh;
+  };
+  apron(-3.15, -1.55, 3.5, 2.15, 0xd5e2df, 0.4);
+  apron(3.05, -1.5, 3.15, 2.35, 0xe7f0ea, 0.3);
+  apron(0.2, 1.15, 6.4, 1.15, 0xd8e4c8, 0.45);
+
+  const wallMat = finish(0xf4f7f5, 0.46, 0.02, maps.wall);
+  const backWall = addMesh(parent, new BoxGeometry(9.5, 2.85, 0.08), wallMat, 0, 1.42, -2.78);
+  backWall.material = wallMat.clone();
+  backWall.material.map = maps.wall.clone();
+  backWall.material.map.repeat.set(8, 2);
+  const leftWall = addMesh(parent, new BoxGeometry(0.08, 2.85, 5.3), wallMat.clone(), -4.72, 1.42, -0.2);
+  leftWall.material.map = maps.wall.clone();
+  leftWall.material.map.wrapS = leftWall.material.map.wrapT = RepeatWrapping;
+  leftWall.material.map.repeat.set(4, 2);
+  const rightWall = addMesh(parent, new BoxGeometry(0.08, 2.55, 4.6), wallMat.clone(), 4.72, 1.28, -0.55);
+  rightWall.material.map = maps.wall.clone();
+  rightWall.material.map.wrapS = rightWall.material.map.wrapT = RepeatWrapping;
+  rightWall.material.map.repeat.set(3.5, 2);
+  addMesh(parent, new BoxGeometry(9.5, 0.1, 0.12), materials.cove, 0, 0.05, -2.7);
+  addMesh(parent, new BoxGeometry(0.12, 0.1, 5.2), materials.cove, -4.64, 0.05, -0.2);
+  addMesh(parent, new BoxGeometry(0.12, 0.1, 4.4), materials.cove, 4.64, 0.05, -0.6);
+
+  const ceiling = addMesh(parent, new BoxGeometry(9.35, 0.06, 3.15), materials.ceiling, 0, 2.86, -1.25, false);
+  ceiling.receiveShadow = true;
+  for (const [x, z] of [[-3.1, -1.7], [-0.2, -2.15], [2.7, -1.55], [1.2, -0.35]]) {
+    const fixture = addMesh(parent, new BoxGeometry(1.15, 0.04, 0.42), materials.lamp, x, 2.8, z, false);
+    fixture.castShadow = false;
+  }
+  addMesh(parent, new BoxGeometry(9.35, 0.08, 0.08), materials.steel, 0, 2.78, 0.28, false);
+
+  // Staging racks.
+  for (const x of [-4.22, -1.95]) {
+    for (const z of [-2.05, -1.05]) {
+      addMesh(parent, new BoxGeometry(0.07, 2.15, 0.07), materials.steel, x, 1.08, z);
+      addMesh(parent, new BoxGeometry(0.12, 0.06, 0.12), materials.joint, x, 0.03, z, false);
+    }
+  }
+  for (const y of [0.48, 1.26, 2.02]) {
+    addMesh(parent, new BoxGeometry(2.4, 0.045, 1.12), materials.steel, -3.08, y, -1.55);
+  }
+  const rackSign = addMesh(parent, new PlaneGeometry(1.15, 0.22), new MeshBasicMaterial({map: maps.rack}), -3.08, 2.08, -0.96, false);
+  rackSign.castShadow = false;
+
+  const drums = {};
+  const spots = [
+    [1, LAYOUT.slotX[1], LAYOUT.drumY, LAYOUT.drumZ],
+    [2, LAYOUT.slotX[2], LAYOUT.drumY, LAYOUT.drumZ],
+    [3, LAYOUT.slotX[3], LAYOUT.drumY, LAYOUT.drumZ],
+    [4, LAYOUT.slotX[4], LAYOUT.upperDrumY, LAYOUT.drumZ - 0.08],
+  ];
+  for (const [slot, x, y, z] of spots) {
+    const drum = buildDrum(materials, maps, maps.good);
+    drum.position.set(x, y, z);
+    parent.add(drum);
+    drums[slot] = drum;
+  }
+  const extras = [["LOT-B2201", -3.55, LAYOUT.upperDrumY, LAYOUT.drumZ - 0.02],
+    ["LOT-D8810", -2.15, LAYOUT.drumY, LAYOUT.drumZ + 0.02]];
+  for (const [lot, x, y, z] of extras) {
+    const drum = buildDrum(materials, maps, maps.background[lot]);
+    drum.position.set(x, y, z);
+    parent.add(drum);
+  }
+  // Small totes on the end of the lower shelf.
+  for (const x of [-4.0, -2.15]) {
+    addMesh(parent, new BoxGeometry(0.28, 0.16, 0.2), materials.tote, x, 0.58, -1.85);
+  }
+
+  // Airlock door in the back wall.
+  addMesh(parent, new BoxGeometry(1.35, 2.15, 0.08), materials.steel, -0.15, 1.12, -2.7);
+  addMesh(parent, new BoxGeometry(1.12, 2.0, 0.04), materials.panel, -0.15, 1.1, -2.64);
+  const window_ = addMesh(parent, new BoxGeometry(0.48, 0.62, 0.02), materials.glass, -0.15, 1.48, -2.61, false);
+  window_.castShadow = false;
+  addMesh(parent, new BoxGeometry(0.08, 0.22, 0.05), materials.steel, 0.28, 1.02, -2.6);
+  const doorLamp = addMesh(parent, new BoxGeometry(0.08, 0.08, 0.02), materials.lens, 0.42, 2.05, -2.66, false);
+  const airSign = addMesh(parent, new PlaneGeometry(1.05, 0.2), new MeshBasicMaterial({map: maps.airlock}), -0.15, 2.28, -2.64, false);
+  airSign.castShadow = false;
+
+  // Weigh booth enclosure and pass-through hatch.
+  addMesh(parent, new BoxGeometry(3.2, 0.08, 2.3), materials.boothDeck, 3.05, 0.4, -1.55);
+  addMesh(parent, new BoxGeometry(0.06, 1.7, 2.2), materials.panel, 1.48, 1.25, -1.55);
+  addMesh(parent, new BoxGeometry(3.15, 0.08, 0.06), materials.steel, 3.05, 2.1, -1.55);
+  addMesh(parent, new BoxGeometry(3.1, 1.55, 0.04), materials.glass, 3.05, 1.25, -2.55, false).castShadow = false;
+  // Front glazing split around the hatch.
+  addMesh(parent, new BoxGeometry(0.7, 1.35, 0.03), materials.glass, 1.9, 1.2, -0.48, false).castShadow = false;
+  addMesh(parent, new BoxGeometry(0.85, 1.35, 0.03), materials.glass, 4.05, 1.2, -0.48, false).castShadow = false;
+  addMesh(parent, new BoxGeometry(1.35, 0.38, 0.03), materials.glass, 2.62, 1.85, -0.48, false).castShadow = false;
+  addMesh(parent, new BoxGeometry(1.55, 0.08, 0.1), materials.steel, 2.62, 0.62, -0.48);
+  addMesh(parent, new BoxGeometry(1.55, 0.08, 0.1), materials.steel, 2.62, 1.48, -0.48);
+  addMesh(parent, new BoxGeometry(0.08, 0.94, 0.1), materials.steel, 1.88, 1.05, -0.48);
+  addMesh(parent, new BoxGeometry(0.08, 0.94, 0.1), materials.steel, 3.36, 1.05, -0.48);
+  // Tray sticking into the aisle.
+  addMesh(parent, new BoxGeometry(0.7, 0.04, 0.42), materials.steel, 2.62, 0.7, -0.22);
+  for (const z of [-0.32, -0.22, -0.12]) {
+    const roller = addMesh(parent, new CylinderGeometry(0.025, 0.025, 0.6, 10), materials.roller, 2.62, 0.745, z);
+    roller.rotation.z = Math.PI / 2;
+  }
+  const hatchLamp = addMesh(parent, new BoxGeometry(0.16, 0.05, 0.02), materials.lens, 3.2, 1.58, -0.42, false);
+  const boothSign = addMesh(parent, new PlaneGeometry(1.45, 0.26), new MeshBasicMaterial({map: maps.booth}), 3.15, 2.22, -0.4, false);
+  boothSign.castShadow = false;
+  // Scale inside the booth.
+  addMesh(parent, new CylinderGeometry(0.28, 0.3, 0.08, 20), materials.joint, 2.72, 0.5, -1.42);
+  addMesh(parent, new CylinderGeometry(0.34, 0.34, 0.03, 24), materials.steel, 2.72, 0.56, -1.42);
+  addMesh(parent, new BoxGeometry(0.42, 0.5, 0.12), materials.joint, 3.55, 0.85, -1.42);
+  const screen = addMesh(parent, new PlaneGeometry(0.28, 0.14), new MeshBasicMaterial({map: maps.screen}), 3.55, 0.98, -1.35, false);
+  addMesh(parent, new BoxGeometry(0.7, 0.9, 0.4), materials.panel, 3.9, 0.9, -2.15);
+
+  const hatchDrum = buildDrum(materials, maps, maps.good);
+  hatchDrum.position.set(LAYOUT.hatch.x, 0.98, -0.24);
+  hatchDrum.scale.set(0.78, 0.78, 0.78);
+  hatchDrum.visible = false;
+  parent.add(hatchDrum);
+  const boothDrum = buildDrum(materials, maps, maps.good);
+  boothDrum.position.set(LAYOUT.boothDrum.x, LAYOUT.boothDrum.y, LAYOUT.boothDrum.z);
+  boothDrum.scale.set(0.78, 0.78, 0.78);
+  boothDrum.visible = false;
+  parent.add(boothDrum);
+
+  const wrong = new Group();
+  const barGeo = new BoxGeometry(0.64, 0.075, 0.03);
+  const red = new MeshBasicMaterial({color: 0xff2c2c});
+  const barA = new Mesh(barGeo, red);
+  const barB = new Mesh(barGeo, red);
+  barA.rotation.z = 0.78;
+  barB.rotation.z = -0.78;
+  const holdRing = new Mesh(new TorusGeometry(0.36, 0.018, 8, 28), red);
+  holdRing.rotation.x = Math.PI / 2;
+  holdRing.position.y = -0.7;
+  wrong.add(barA, barB, holdRing);
+  wrong.visible = false;
+  parent.add(wrong);
+  const flag = new Group();
+  addMesh(flag, new CylinderGeometry(0.012, 0.012, 0.34, 8), materials.joint, 0, 0.2, 0);
+  const banner = addMesh(flag, new PlaneGeometry(0.42, 0.16), new MeshBasicMaterial({map: maps.flag}), 0.18, 0.36, 0, false);
+  flag.visible = false;
+  parent.add(flag);
+
+  const zones = {
+    rack: zoneCage(3.4, 1.7, 0x14b8a6),
+    corridor: zoneCage(6.2, 1.25, 0x14b8a6),
+    airlock: zoneCage(1.7, 1.15, 0x14b8a6),
+    booth: zoneCage(3.2, 2.15, 0x14b8a6),
+  };
+  zones.rack.position.set(-3.1, 0, -1.45);
+  zones.corridor.position.set(0.15, 0, 1.2);
+  zones.airlock.position.set(-0.15, 0, -2.15);
+  zones.booth.position.set(3.05, 0, -1.5);
+  for (const zone of Object.values(zones)) parent.add(zone);
+
+  return {drums, wrong, flag, hatchDrum, boothDrum, screen, hatchLamp, doorLamp, zones};
+}
+
+export function buildCleanroom() {
+  const maps = {
+    floor: floorTexture(),
+    wall: wallTexture(),
+    good: labelTexture({lot: "LOT-A1234", title: "RELEASED", titleColor: "#e7fff6", band: "#0e6e62"}),
+    wrong: labelTexture({lot: "LOT-W4302", title: "HOLD  WRONG LOT", titleColor: "#fff1ef", band: "#a32018"}),
+    expiredA: labelTexture({lot: "LOT-A1234", title: "EXPIRED", titleColor: "#fff6e8", band: "#a15b00"}),
+    expiredE: labelTexture({lot: "LOT-E1379", title: "EXPIRED", titleColor: "#fff6e8", band: "#a15b00"}),
+    background: {
+      "LOT-B2201": labelTexture({lot: "LOT-B2201", title: "RELEASED", titleColor: "#e7fff6", band: "#0e6e62"}),
+      "LOT-D8810": labelTexture({lot: "LOT-D8810", title: "QUARANTINE", titleColor: "#fff8ea", band: "#8a6a12"}),
+    },
+    rack: signTexture("RACK A"),
+    airlock: signTexture("AIRLOCK"),
+    booth: signTexture("WEIGH BOOTH"),
+    amr: signTexture("AMR-01"),
+    screen: screenTexture("2.01 kg", "BOOTH 01"),
+    clock: clockTexture(),
+    flag: expiredFlagTexture(),
+  };
+  const materials = {
+    shell: finish(0xf3f6f4, 0.34, 0.08),
+    hdpe: finish(0xf6f7f2, 0.42, 0.02),
+    lid: finish(0xd7e4df, 0.35, 0.08),
+    steel: finish(0xc5d0d2, 0.28, 0.78),
+    joint: finish(0x2c3438, 0.42, 0.45),
+    rubber: finish(0x1d2428, 0.86, 0.02),
+    accent: finish(0x0d7d74, 0.38, 0.22),
+    panel: finish(0xe7eeea, 0.5, 0.04),
+    glass: new MeshStandardMaterial({
+      color: 0xd5ebe8, roughness: 0.05, metalness: 0.0, transparent: true, opacity: 0.16,
+      depthWrite: false, side: DoubleSide, envMapIntensity: 1,
+    }),
+    lens: new MeshBasicMaterial({color: 0x9ff3dd}),
+    lensBody: finish(0x1b2226, 0.35, 0.4),
+    beacon: new MeshBasicMaterial({color: 0x2a3338}),
+    glow: new MeshBasicMaterial({
+      color: 0xff7a18, transparent: true, opacity: 0.2, depthWrite: false, side: DoubleSide,
+    }),
+    label: new MeshBasicMaterial({map: maps.good}),
+    cove: finish(0xf7f8f6, 0.4, 0.15),
+    ceiling: finish(0xfbfcfb, 0.55, 0.02),
+    lamp: new MeshBasicMaterial({color: 0xfff6e8}),
+    boothDeck: finish(0xf4f7f2, 0.32, 0.06),
+    tote: finish(0xd5ddd4, 0.55, 0.02),
+    roller: finish(0xb7c3c6, 0.3, 0.7),
+  };
+  const root = new Group();
+  root.name = "Cleanroom";
+  const room = buildRoom(root, materials, maps);
+  const robot = buildRobot(materials, maps);
+  root.add(robot.robot);
+  robot.robot.position.set(LAYOUT.slotX[1], 0, LAYOUT.rackZ);
+  robot.robot.rotation.y = LAYOUT.rackYaw;
+
+  const beam = new Mesh(new CylinderGeometry(0.012, 0.012, 1, 8), new MeshBasicMaterial({
+    color: 0x7ef0d2, transparent: true, opacity: 0.85, depthWrite: false,
+  }));
+  beam.visible = false;
+  beam.castShadow = false;
+  root.add(beam);
+  const beamGlow = new Mesh(new CylinderGeometry(0.04, 0.04, 1, 8), new MeshBasicMaterial({
+    color: 0x9fffea, transparent: true, opacity: 0.18, depthWrite: false, side: DoubleSide,
+  }));
+  beamGlow.visible = false;
+  root.add(beamGlow);
+
+  return {
+    root, maps, materials, beam, beamGlow, ...room, ...robot,
+    labelAnchor(slot) {
+      const drum = room.drums[slot] || room.drums[1];
+      return drum.localToWorld(drum.position.clone().set(0, 0.02, 0.28));
+    },
+  };
+}
+
+export function zoneColor(tone) {
+  return new Color(tone === "sign" ? 0xf0a202 : 0x14b8a6);
 }

@@ -55,13 +55,24 @@
         </div>
         <div class="drawing">
           <div id="plant-views">
-            <div id="floor-view-controls" class="segmented" role="group" aria-label="Floor display" hidden>
-              <button id="floor-plan-toggle" type="button" aria-pressed="true" aria-controls="floor-graphic">2D plan</button>
-              <button id="floor-dimension" type="button" aria-pressed="false" aria-controls="cleanroom-3d">3D room</button>
+            <div class="floor-toolbar">
+              <div id="floor-view-controls" class="segmented" role="group" aria-label="Floor display" hidden>
+                <button id="floor-plan-toggle" type="button" aria-pressed="true" aria-controls="floor-graphic">2D plan</button>
+                <button id="floor-dimension" type="button" aria-pressed="false" aria-controls="cleanroom-3d">3D room</button>
+              </div>
+              <div id="camera-modes" class="segmented" role="group" aria-label="3D camera" hidden>
+                <button id="cam-orbit" type="button" aria-pressed="true">Orbit</button>
+                <button id="cam-follow" type="button" aria-pressed="false" aria-label="Follow robot">Follow</button>
+                <button id="cam-shoulder" type="button" aria-pressed="false" aria-label="Over the shoulder">Shoulder</button>
+              </div>
             </div>
             <p id="floor-view-note" role="status">The 3D room needs a web server. Use the 2D plan below to play the batch.</p>
-            <div id="floor-graphic"></div>
-            <canvas id="cleanroom-3d" role="img" aria-label="Cleanroom cutaway with the mobile robot, material rack, airlock and weigh booth" aria-describedby="pf-position material-result" hidden></canvas>
+            <div id="scene-shell">
+              <div id="floor-graphic"></div>
+              <canvas id="cleanroom-3d" role="img" aria-label="Pharma cleanroom with a mobile manipulator, staging racks, pass-through hatch and weigh booth" aria-describedby="pf-position material-result robot-cam-status" hidden></canvas>
+              <canvas id="scene-overlay" aria-hidden="true" hidden></canvas>
+            </div>
+            <p id="robot-cam-status" class="sr" role="status"></p>
           </div>
           <div id="architecture-graphic" hidden></div>
         </div>

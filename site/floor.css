@@ -4,9 +4,30 @@
   background: #10252c;
 }
 
-#floor-view-controls {
-  display: inline-flex;
+.floor-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem .5rem;
+  align-items: center;
   margin-bottom: .55rem;
+}
+
+#floor-view-controls,
+#camera-modes {
+  display: inline-flex;
+  margin-bottom: 0;
+}
+
+#scene-shell {
+  position: relative;
+}
+
+#scene-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
 }
 
 #floor-view-note {
@@ -20,7 +41,13 @@
   width: 100%;
   aspect-ratio: 3 / 2;
   border-radius: 6px 6px 0 0;
-  background: #cbd8d5;
+  background: #d5deda;
+  cursor: grab;
+  touch-action: none;
+}
+
+#cleanroom-3d:active {
+  cursor: grabbing;
 }
 
 .pf-map {
