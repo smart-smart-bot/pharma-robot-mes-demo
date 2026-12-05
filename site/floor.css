@@ -1,0 +1,255 @@
+#floor-graphic {
+  overflow: hidden;
+  color: #e4efe5;
+  background: #10252c;
+}
+
+.floor-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem .5rem;
+  align-items: center;
+  margin-bottom: .55rem;
+}
+
+#floor-view-controls,
+#camera-modes {
+  display: inline-flex;
+  margin-bottom: 0;
+}
+
+#scene-shell {
+  position: relative;
+}
+
+#scene-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+#floor-view-note {
+  margin: 0 0 .55rem;
+  color: var(--muted);
+  font-size: .84rem;
+}
+
+#cleanroom-3d {
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 2;
+  border-radius: 6px 6px 0 0;
+  background: #d5deda;
+  cursor: grab;
+  touch-action: none;
+}
+
+#cleanroom-3d:active {
+  cursor: grabbing;
+}
+
+.pf-map {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.pf-room-label {
+  font: 650 20px "Segoe UI", Arial, sans-serif;
+  letter-spacing: -.4px;
+}
+
+.pf-detail-label {
+  font: 600 14px "Segoe UI", Arial, sans-serif;
+}
+
+.pf-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 11px 16px 13px;
+  border-top: 1px solid #426065;
+  color: #c7d6d0;
+  background: #152d33;
+  font: 500 .75rem/1.4 "Segoe UI", Arial, sans-serif;
+}
+
+.pf-legend > span {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+}
+
+.pf-legend > [hidden] {
+  display: none;
+}
+
+#pf-manual-key {
+  color: #f3cf8d;
+}
+
+#pf-manual-key::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  transform: rotate(45deg);
+  border: 1px solid #fff2c9;
+  background: #ebb362;
+}
+
+#pf-position {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.pf-robot-key {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  transform: rotate(-13deg);
+  border: 2px solid #eee9d4;
+  border-radius: 3px;
+  background: #d9a05c;
+}
+
+.pf-route-key {
+  display: inline-block;
+  width: 20px;
+  border-top: 2px dashed #8ed2b9;
+}
+
+#architecture-graphic[hidden] {
+  display: none !important;
+}
+
+.pf-arch {
+  color: #e5eee4;
+  padding: clamp(16px, 3vw, 26px);
+  border-radius: inherit;
+  background-color: #11282e;
+  background-image: linear-gradient(#38545640 1px, transparent 1px), linear-gradient(90deg, #38545640 1px, transparent 1px);
+  background-size: 18px 18px;
+  font-family: "Segoe UI", Arial, sans-serif;
+}
+
+.pf-arch-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: clamp(20px, 3vw, 32px);
+}
+
+.pf-arch-head h3 {
+  margin: 0;
+  font-size: .94rem;
+  line-height: 1.35;
+}
+
+.pf-arch-head > span,
+.pf-node small {
+  color: #b7cfc3;
+  font: 600 .68rem/1.4 Consolas, "Courier New", monospace;
+}
+
+.pf-topology {
+  display: grid;
+  grid-template-columns: minmax(54px, 1fr) minmax(18px, .42fr) minmax(78px, 1.2fr) minmax(18px, .42fr) minmax(54px, 1fr);
+  align-items: center;
+}
+
+.pf-node {
+  display: grid;
+  align-content: center;
+  gap: 2px;
+  min-height: 87px;
+  padding: 7px 3px;
+  border: 1px solid #75948a;
+  border-radius: 4px;
+  background: #233e42;
+  text-align: center;
+}
+
+.pf-node strong {
+  color: #e5efe3;
+  font: 650 .8rem/1.25 "Segoe UI", Arial, sans-serif;
+}
+
+.pf-node svg {
+  width: 25px;
+  height: 25px;
+  margin: 0 auto 4px;
+  fill: none;
+  stroke: #aedcc5;
+  stroke-width: 1.6px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.pf-wire {
+  position: relative;
+  height: 2px;
+  background: #81ae9f;
+}
+
+.pf-wire::before,
+.pf-wire::after {
+  position: absolute;
+  top: -2px;
+  width: 4px;
+  height: 4px;
+  border-top: 1.5px solid #9dc4b3;
+  border-right: 1.5px solid #9dc4b3;
+  content: "";
+}
+
+.pf-wire::before {
+  left: 2px;
+  transform: rotate(-135deg);
+}
+
+.pf-wire::after {
+  right: 2px;
+  transform: rotate(45deg);
+}
+
+.pf-wire i {
+  position: absolute;
+  top: -3px;
+  left: 0;
+  width: 8px;
+  height: 8px;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  background: #fff2c9;
+  box-shadow: 0 0 0 3px #ad8242;
+  opacity: 0;
+}
+
+.pf-protocols {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-around;
+  gap: 2px 12px;
+  margin: 9px 0 19px;
+  color: #b7d4c3;
+  font: 500 .7rem/1.45 "Segoe UI", Arial, sans-serif;
+}
+
+.pf-message {
+  margin: 0;
+  padding-top: 8px;
+  border-top: 1px solid #48676a;
+  color: #efdfb7;
+  font-size: .78rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
