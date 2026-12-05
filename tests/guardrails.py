@@ -12,6 +12,7 @@ VENDORS = (
     "Universal Robots", "MiR", "Omron", "Werum", "Körber", "Koerber",
     "PAS-X", "Syncade", "Schneider Electric", "Yokogawa", "Mitsubishi",
     "Yaskawa", "Mobile Industrial Robots", "Boston Dynamics", "Festo",
+    "SAP",
 )
 BRANDS = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, VENDORS)) + r")(?!\w)", re.I)
 URL = re.compile(r"""(?:https?|wss?):(?:/|\\/){2}|(?:["'`(=]|@import\s+)\s*//[a-z0-9]""", re.I)
