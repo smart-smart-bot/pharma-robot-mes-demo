@@ -25,7 +25,7 @@ const CODE39 = {
   4: "nnnwwnnwn", 5: "wnnwwnnnn", 6: "nnwwwnnnn", 7: "nnnwnnwwn",
   8: "wnnwnnwwn", 9: "nnwwnnwwn",
   A: "wnnnnwnwn", B: "nnwnnwnwn", D: "nnnnwwnwn", E: "wnnwnwnnn",
-  K: "wnnnnnwwn", L: "nnwnnnwwn", O: "wnnnwnnwn", T: "nnnnwnwwn",
+  K: "wnnnnnwwn", L: "nnwnnnwwn", M: "wnwnnnnwn", O: "wnnnwnnwn", T: "nnnnwnwwn",
   W: "wwwnnnnnn",
 };
 
@@ -445,7 +445,7 @@ function buildRoom(parent, materials, maps) {
     [4, LAYOUT.slotX[4], LAYOUT.upperDrumY, LAYOUT.drumZ - 0.08],
   ];
   for (const [slot, x, y, z] of spots) {
-    const drum = buildDrum(materials, maps, maps.good);
+    const drum = buildDrum(materials, maps, (maps.slot && maps.slot[slot]) || maps.good);
     drum.position.set(x, y, z);
     parent.add(drum);
     drums[slot] = drum;
@@ -550,8 +550,15 @@ export function buildCleanroom() {
   const maps = {
     floor: floorTexture(),
     wall: wallTexture(),
-    good: labelTexture({lot: "LOT-A1234", title: "RELEASED", titleColor: "#e7fff6", band: "#0e6e62"}),
-    wrong: labelTexture({lot: "LOT-W4302", title: "HOLD  WRONG LOT", titleColor: "#fff1ef", band: "#a32018"}),
+    good: labelTexture({lot: "LOT-M1044", title: "RELEASED", titleColor: "#e7fff6", band: "#0e6e62"}),
+    wrong: labelTexture({lot: "LOT-B2411", title: "HOLD  NOT FEFO", titleColor: "#fff1ef", band: "#a32018"}),
+    newerHold: labelTexture({lot: "LOT-B2411", title: "HOLD  NOT FEFO", titleColor: "#fff1ef", band: "#a32018"}),
+    slot: {
+      1: labelTexture({lot: "LOT-M1044", title: "FEFO", titleColor: "#e7fff6", band: "#0e6e62"}),
+      2: labelTexture({lot: "LOT-B2208", title: "FEFO", titleColor: "#e7fff6", band: "#0e6e62"}),
+      3: labelTexture({lot: "LOT-B2411", title: "NEWER LOT", titleColor: "#fff8ea", band: "#8a6a12"}),
+      4: labelTexture({lot: "LOT-K3302", title: "FEFO", titleColor: "#e7fff6", band: "#0e6e62"}),
+    },
     expiredA: labelTexture({lot: "LOT-A1234", title: "EXPIRED", titleColor: "#fff6e8", band: "#a15b00"}),
     expiredE: labelTexture({lot: "LOT-E1379", title: "EXPIRED", titleColor: "#fff6e8", band: "#a15b00"}),
     background: {
@@ -560,9 +567,9 @@ export function buildCleanroom() {
     },
     rack: signTexture("RACK A"),
     airlock: signTexture("AIRLOCK"),
-    booth: signTexture("WEIGH BOOTH"),
+    booth: signTexture("PREP ROOM"),
     amr: signTexture("AMR-01"),
-    screen: screenTexture("2.01 kg", "BOOTH 01"),
+    screen: screenTexture("STAGED", "PREP ROOM"),
     clock: clockTexture(),
     flag: expiredFlagTexture(),
   };

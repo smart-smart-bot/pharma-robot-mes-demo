@@ -1,30 +1,22 @@
 (() => {
   "use strict";
 
-  // One fictional server clock drives the exercise. No device clock or network is required.
-  const epoch = Date.UTC(2026, 11, 5, 1, 0, 0);
+  const epoch = Date.UTC(2026, 11, 8, 0, 0, 0);
   const tick = 5000;
   const offset = 8 * 60 * 60 * 1000;
-  const storeKey = "mes-walkthrough.locked.v1";
-  const mes = "MES-01";
   const robot = "AMR-01";
-  const fleet = "FLEET-01";
-  const batch = "B-001";
-  const material = "API-X powder";
-  const lot = "LOT-A1234";
-  const faults = ["wrong-lot", "expired-material", "robot-stuck", "clock-drift"];
-  const expectedMaterial = Object.freeze({lot, released: true, expiry: "2028-06-30", batch});
-  const records = freezeTree({
-    ready: expectedMaterial,
-    unreleased: {...expectedMaterial, lot: "LOT-C5678", released: false},
-    expired: {...expectedMaterial, lot: "LOT-E1379", expiry: "2026-11-30"},
-    unassigned: {...expectedMaterial, lot: "LOT-U2468", batch: "B-002"}
-  });
-  const signatureTypes = {
-    exception: ["qa", "Disposition recorded by", ["EVIDENCE_REVIEW", "MATERIAL_DISCREPANCY"]],
-    handover: ["operator", "Performed by", ["CUSTODY_RECEIPT", "HANDOVER_VERIFIED"]],
-    review: ["qa", "Approved by", ["BATCH_REVIEW", "EXCEPTIONS_RECONCILED"]],
-    draft: ["qa", "Reviewed by", ["SUMMARY_REVIEW", "SUMMARY_AMENDED"]]
+  const materials = [
+    {id: "media", name: "Media powder", need: "20 kg", pack: "2 × 10 kg drum", slot: 1, lot: "LOT-M1044", expiry: "2028-04-30"},
+    {id: "buffer", name: "Buffer salt", need: "25 kg", pack: "1 × 25 kg drum", slot: 2, lot: "LOT-B2208", expiry: "2027-11-30",
+      newer: {lot: "LOT-B2411", expiry: "2028-09-30", slot: 3}},
+    {id: "kit", name: "Single-use bag kit", need: "1 kit", pack: "1 × kit", slot: 4, lot: "LOT-K3302", expiry: "2028-01-15"},
+  ];
+  const reviewer = "demo.reviewer";
+  const reasons = {
+    fefo: ["FEFO_REQUIRED", "LOT_MISPICK"],
+    expired: ["QUARANTINE", "MATERIAL_DISCREPANCY"],
+    stuck: ["MANUAL_RECOVERY", "ROBOT_CLEARED"],
+    clock: ["SERVER_TIME", "CLOCK_CORRECTED"],
   };
 
   function freezeTree(value) {
@@ -37,69 +29,25 @@
 
   function fresh() {
     return {
-      step: 1, completed: [], status: "idle", operator: "", location: "rack",
-      summary: "Awaiting operator login and material check.",
-      materialRecord: "ready", pickSlot: 1, robotSlot: 1, order: null, exception: null, pending: null, issues: [],
-      draft: "", finalSummary: "", locked: false, manual: false, manualTransit: false,
-      armed: [], usedFaults: [], audit: [], archive: null, addendum: null,
-      recovery: "", recoveryMode: "", transit: "", draftId: "", retention: "session"
+      cursor: -1, beat: "board", status: "active", stage: "schedule",
+      summary: "A week of line time is open. Run the scheduler.",
+      proposal: null, order: null, batchStatus: "", pickList: [],
+      staged: [], trips: 0, issues: [], pending: null, usedFaults: [],
+      audit: [], pose: pose("dock", 1, "idle", "shelf", "", []),
+      checksPassed: 0, storyChecks: 0, storyExceptions: 0, exceptionCount: 0,
     };
   }
 
-  function restore() {
-    try {
-      const raw = window.sessionStorage.getItem(storeKey);
-      if (!raw) return fresh();
-      const saved = JSON.parse(raw);
-      if (!saved.locked || saved.step !== 9 || !saved.archive ||
-          !Array.isArray(saved.audit) || !Array.isArray(saved.archive.entryIds) ||
-          !saved.archive.entryIds.length || saved.archive.entryIds.length > saved.audit.length ||
-          !["active", "signature", "complete"].includes(saved.status)) return fresh();
-      const restored = {...fresh(), ...saved};
-      for (const key of ["audit", "issues"]) restored[key].forEach(freezeTree);
-      for (const key of ["order", "archive", "addendum", "pending"]) freezeTree(restored[key]);
-      return restored;
-    } catch {
-      return fresh();
-    }
-  }
-  let run = restore();
-
-  function saveLocked() {
-    if (!run.locked) return;
-    try {
-      run.retention = "tab";
-      window.sessionStorage.setItem(storeKey, JSON.stringify(run));
-    } catch {
-      run.retention = "session";
-    }
+  function pose(stop, slot, phase, payload, lot, faults, extra = {}) {
+    return {
+      stop, slot, phase, payload, lot, faults: [...faults],
+      highlight: extra.highlight || "", tone: extra.tone || "verify",
+      wrongSlot: extra.wrongSlot || 0, expiredSlot: extra.expiredSlot || 0,
+      expiredKind: extra.expiredKind || "", subjectSlot: extra.subjectSlot || slot,
+    };
   }
 
-  function availableFaults() {
-    if (!["idle", "active"].includes(run.status) || run.locked) return [];
-    const lastStage = {"wrong-lot": 4, "expired-material": 4, "robot-stuck": 5, "clock-drift": 5};
-    return faults.filter(name => run.step <= lastStage[name] &&
-      !run.armed.includes(name) && !run.usedFaults.includes(name) &&
-      !(run.manual && ["clock-drift", "robot-stuck"].includes(name)));
-  }
-
-  function state() {
-    return Object.freeze({
-      ...run, completed: Object.freeze([...run.completed]), armed: Object.freeze([...run.armed]),
-      usedFaults: Object.freeze([...run.usedFaults]), issues: Object.freeze([...run.issues]),
-      audit: Object.freeze([...run.audit]), availableFaults: Object.freeze(availableFaults())
-    });
-  }
-
-  function change() {
-    saveLocked();
-    window.dispatchEvent(new Event("demochange"));
-    return {ok: true};
-  }
-
-  function fail(error) {
-    return {ok: false, error};
-  }
+  let run = fresh();
 
   function timeAt(index) {
     return epoch + index * tick;
@@ -115,447 +63,430 @@
     const entry = freezeTree({
       seq, id: "E-" + String(seq).padStart(3, "0"), utc: utc(time),
       local: utc(time + offset).slice(0, -1) + "+08:00", actor, action,
-      oldValue: "", newValue: "", reason: "", link: "", protocol: "", meaning: "",
-      ...values, tags: [...tags]
+      oldValue: "", newValue: "", reason: "", link: "", protocol: "", meaning: "", outcome: "",
+      ...values, tags: [...tags],
     });
     run.audit.push(entry);
     return entry;
   }
 
-  function advance(summary) {
-    run.completed.push(run.step);
-    if (run.step === 9) run.status = "complete";
-    else {
-      run.step += 1;
-      run.status = "active";
-    }
-    run.summary = summary;
+  function fail(error) {
+    return {ok: false, error};
   }
 
-  function requireSignature(type) {
-    const [role, meaning, reasons] = signatureTypes[type];
-    run.pending = freezeTree({type, role, meaning, reasons: [...reasons]});
-    run.status = "signature";
+  function change() {
+    run.checksPassed = run.audit.filter(entry => entry.outcome === "pass").length;
+    window.dispatchEvent(new Event("demochange"));
+    return {ok: true};
   }
 
-  function consume(name) {
-    const index = run.armed.indexOf(name);
-    if (index < 0) return false;
-    run.armed.splice(index, 1);
-    run.usedFaults.push(name);
-    return true;
+  function material(index) {
+    return materials[index];
   }
 
-  function issue(kind, expected, observed, imageRef, entry) {
-    const evidence = freezeTree({kind, expected, observed, imageRef, entryId: entry.id});
-    run.issues.push(evidence);
-    return evidence;
+  function setPose(next) {
+    run.pose = next;
   }
 
-  function hold(kind, expected, observed, imageRef, entry) {
-    run.exception = issue(kind, expected, observed, imageRef, entry);
-    requireSignature("exception");
-    run.summary = "Quality hold. Review the original evidence and sign a disposition before work resumes.";
+  function propose() {
+    run.stage = "schedule";
+    run.beat = "proposed";
+    run.proposal = freezeTree({
+      batch: "B-001", when: "Tue 08:00", line: "Line 1",
+      product: "Product X drug substance", size: "200 L",
+    });
+    append("SCHED-01", "Schedule optimised", {
+      newValue: "Equipment free on Line 1 · materials on hand · Tue early roster staffed",
+      protocol: "MES",
+    }, ["Complete", "Consistent"]);
+    append("SCHED-01", "Batch proposed", {
+      newValue: "B-001 · Tue 08:00 · Line 1 · Product X drug substance · 200 L",
+      protocol: "MES",
+    }, ["Attributable", "Legible"]);
+    run.summary = "The optimiser proposes Batch B-001 on Tuesday at 08:00, Line 1. Continue to create the process order.";
   }
 
-  function isExpired(record) {
-    return record.expiry < utc(timeAt(run.audit.length)).slice(0, 10);
-  }
-
-  function eligibilityFailure(record) {
-    if (!record.released) return "RELEASE_PENDING";
-    if (isExpired(record)) return "MATERIAL_EXPIRED";
-    if (record.batch !== batch) return "BATCH_MISMATCH";
-    return "";
-  }
-
-  function describeMaterial(record) {
-    return [record.lot, record.released ? "released" : "pending release",
-      (isExpired(record) ? "expired " : "expires ") + record.expiry, "assigned " + record.batch].join(" · ");
-  }
-
-  function pickLocation(slot) {
-    return "Rack A / pick slot " + slot;
-  }
-
-  function transportRoute(pickSlot, robotSlot) {
-    const stops = [pickLocation(pickSlot)];
-    if (robotSlot !== pickSlot) stops.push("operator handoff to " + robot + " at " + pickLocation(robotSlot));
-    return [...stops, "corridor", "airlock", "Booth 01"].join(" → ");
-  }
-
-  function checkMaterial() {
-    if (consume("expired-material")) run.materialRecord = "expired";
-    const selected = run.materialRecord;
-    const record = records[selected];
-    const eligible = describeMaterial(expectedMaterial);
-    const observed = describeMaterial(record);
-    const reason = eligibilityFailure(record);
-    if (reason) {
-      const entry = append(mes, "Material check blocked", {
-        oldValue: eligible, newValue: observed, reason, link: run.recovery, protocol: "MES"
-      }, ["Accurate", "Original", "Complete"]);
-      hold(selected === "expired" ? "expired-material" : selected, eligible, observed, "", entry);
-      return;
-    }
-    if (run.recovery) {
-      const presented = append(run.operator, "Replacement presented", {
-        newValue: observed + " | " + pickLocation(run.pickSlot), link: run.recovery, protocol: "MES"
-      }, ["Attributable", "Original"]);
-      run.recovery = presented.id;
-    }
-    append(mes, "Material eligibility verified", {
-      oldValue: run.recovery ? "Replacement presented for verification" : "Pending eligibility check",
-      newValue: observed, link: run.recovery, protocol: "MES"
-    }, ["Accurate", "Consistent"]);
-    run.recovery = "";
-    run.recoveryMode = "";
-    advance("Release status, expiry and batch assignment verified. Create the transport order.");
-  }
-
-  function start(operator = "op.jtan", selection = "ready") {
-    if (run.status !== "idle") return fail("An order is already open.");
-    if (typeof operator !== "string" || !/^[a-z][a-z0-9._-]{1,39}$/i.test(operator) ||
-        /^(qa[.]|MES-|AMR-|FLEET-|DRAFT-)/i.test(operator)) {
-      return fail("Enter a unique demo operator ID such as op.jtan.");
-    }
-    if (typeof selection !== "string" || !Object.hasOwn(records, selection)) return fail("Choose a listed material record.");
-    run.operator = operator;
-    run.materialRecord = selection;
-    run.status = "active";
-    append(operator, "Operator signed in", {newValue: "Demo operator session opened"}, ["Attributable"]);
-    append(operator, "Dispense order started", {newValue: "Dispense lot for Batch B-001"}, ["Attributable", "Contemporaneous"]);
-    checkMaterial();
-    return change();
-  }
-
-  function createOrder() {
+  function releaseOrder() {
+    run.stage = "erp";
+    run.beat = "erp";
     const now = timeAt(run.audit.length);
     run.order = freezeTree({
-      id: "TR-001", revision: 1, batch, material, lot, quantity: "1 sealed container · 2.00 kg",
-      source: pickLocation(run.pickSlot), destination: "Booth 01", createdUtc: utc(now),
-      dueUtc: utc(now + 30 * 60 * 1000), route: transportRoute(run.pickSlot, run.pickSlot)
+      number: "PO-44021", product: "Product X drug substance", batch: "B-001",
+      size: "200 L", recipe: "RCP-DS-04", recipeVersion: "3", status: "Released",
+      due: "Tue 08:00", createdUtc: utc(now),
+      bom: materials.map(item => ({name: item.name, quantity: item.need, pack: item.pack})),
     });
-    const o = run.order;
-    append(mes, "Transport order created", {
-      newValue: [o.id + " revision " + o.revision, o.material, o.lot, o.quantity, o.source + " → " + o.destination,
-        "due " + o.dueUtc, "simulated NTP server time"].join(" | "),
-      protocol: "VDA 5050-style order / MQTT"
-    }, ["Original", "Contemporaneous", "Complete"]);
-    advance("Transport order TR-001 issued. Select a qualified mobile manipulator.");
+    append("ERP-01", "Process order created", {
+      newValue: "PO-44021 · Product X drug substance · 200 L · recipe RCP-DS-04 version 3",
+      protocol: "MES",
+    }, ["Original", "Complete"]);
+    append("ERP-01", "Process order released", {
+      newValue: "PO-44021 status Released",
+      protocol: "MES",
+    }, ["Attributable", "Contemporaneous"]);
+    run.summary = "ERP released process order PO-44021. Send it to MES.";
   }
 
-  function checkClock() {
-    if (!consume("clock-drift")) return;
-    const sample = append(robot, "Robot clock reported", {
-      newValue: utc(timeAt(run.audit.length) + 7 * 60 * 1000), protocol: "MQTT"
-    }, ["Original", "Attributable"]);
-    const expected = sample.utc;
-    const observed = sample.newValue;
-    const skewSeconds = (Date.parse(observed) - Date.parse(expected)) / 1000;
-    const source = append(mes, "Clock skew detected", {
-      oldValue: "Simulated NTP server at receipt " + expected, newValue: "Robot clock " + observed + " (+" + skewSeconds + " s)",
-      reason: "CLOCK_DRIFT", link: sample.id, protocol: "MES"
+  function receiveOrder() {
+    run.stage = "mes";
+    run.beat = "mes";
+    run.batchStatus = "Materials not staged — cannot start";
+    run.pickList = materials.map(item => freezeTree({
+      name: item.name, quantity: item.need, pack: item.pack,
+      lot: item.lot, expiry: item.expiry, slot: item.slot, state: "Suggested",
+    }));
+    append("ERP-01", "ISA-95 order sent", {
+      newValue: "PO-44021 · B-001 · Product X drug substance",
+      protocol: "ISA-95",
+    }, ["Original", "Contemporaneous"]);
+    append("MES-01", "ISA-95 order received", {
+      newValue: "Process order PO-44021 accepted at Level 3",
+      link: run.audit.at(-1).id, protocol: "ISA-95",
+    }, ["Accurate", "Available"]);
+    append("MES-01", "Master recipe locked", {
+      newValue: "RCP-DS-04 version 3 · version-locked · approved",
+      protocol: "MES",
+    }, ["Enduring", "Original"]);
+    append("MES-01", "Batch record created", {
+      newValue: "B-001 from RCP-DS-04 version 3",
+      protocol: "MES",
+    }, ["Attributable", "Complete"]);
+    append("MES-01", "Pick list generated", {
+      newValue: materials.map(item => item.name + " · FEFO " + item.lot).join(" | "),
+      protocol: "MES", outcome: "pass",
+    }, ["Accurate", "Legible"]);
+    append("MES-01", "Batch held for staging", {
+      newValue: run.batchStatus,
+      protocol: "MES",
+    }, ["Consistent", "Complete"]);
+    run.summary = "MES created the batch from the locked recipe. Materials are not staged, so the batch cannot start.";
+  }
+
+  function preflight() {
+    run.stage = "robot";
+    run.beat = "preflight";
+    setPose(pose("dock", 1, "idle", "shelf", "", [], {highlight: "booth"}));
+    append("MES-01", "Prep room check passed", {
+      newValue: "Prep room clean and cleared",
+      protocol: "MES", outcome: "pass",
     }, ["Accurate", "Contemporaneous"]);
-    issue("clock-drift", expected, observed, "", source);
-    append(mes, "Server time confirmed", {
-      oldValue: observed, newValue: expected, reason: "NTP_AUTHORITATIVE",
-      link: source.id, protocol: "MES"
-    }, ["Accurate", "Consistent", "Contemporaneous"]);
+    append("FLEET-01", "Robot health check passed", {
+      newValue: robot + " · charge 86% · no faults · maintenance clear",
+      protocol: "MQTT", outcome: "pass",
+    }, ["Attributable", "Complete"]);
+    append("MES-01", "Mission sent to fleet", {
+      newValue: "Stage 3 materials to the prep-room pass-through · " + robot,
+      protocol: "VDA 5050-style order / MQTT",
+    }, ["Original", "Consistent"]);
+    append(robot, "Mission acknowledged", {
+      newValue: "B-001 staging mission",
+      protocol: "MQTT",
+    }, ["Attributable", "Contemporaneous"]);
+    run.summary = "Prep room and " + robot + " are clear. The fleet manager has the mission. Start the first trip.";
   }
 
-  function dispatchRobot() {
-    checkClock();
-    run.robotSlot = run.pickSlot;
-    append(fleet, "Robot eligibility verified", {
-      newValue: "AMR-01 · battery 86% · calibration current · maintenance clear",
-      protocol: "MQTT"
-    }, ["Accurate", "Complete"]);
-    append(fleet, "Zoned route assigned", {
-      newValue: run.order.id + " | " + run.order.route + " | controlled access via airlock",
-      protocol: "VDA 5050-style order / MQTT"
-    }, ["Consistent", "Legible"]);
-    append(robot, "Route acknowledged", {newValue: run.order.id, protocol: "MQTT"}, ["Attributable", "Contemporaneous"]);
-    advance("Robot dispatched to " + run.order.source + ". Read the container’s 2D label before picking.");
+  function approach(index, newer) {
+    const item = material(index);
+    const slot = newer ? item.newer.slot : item.slot;
+    const lot = newer ? item.newer.lot : item.lot;
+    run.beat = "approach-" + item.id + (newer ? "-newer" : "");
+    run.stage = "robot";
+    setPose(pose("rack", slot, "approach", "shelf", lot, [], {subjectSlot: slot, highlight: "rack"}));
+    append(robot, "Driving to warehouse rack", {
+      newValue: item.name + " · rack slot " + slot,
+      protocol: "MQTT",
+    }, ["Contemporaneous", "Attributable"]);
+    run.summary = robot + " is driving to the warehouse rack for " + item.name + ".";
   }
 
-  function scan() {
-    if (!run.manual) checkClock();
-    const actor = run.recoveryMode === "approve" ? run.operator : robot;
-    const imageRef = "FRAME-" + String(run.audit.length + 1).padStart(3, "0");
-    const scanned = {...expectedMaterial};
-    if (consume("wrong-lot")) scanned.lot = "LOT-W4302";
-    else if (consume("expired-material")) scanned.expiry = records.expired.expiry;
-    const reason = scanned.lot !== run.order.lot ? "WRONG_LOT" : eligibilityFailure(scanned) ||
-      (scanned.expiry !== expectedMaterial.expiry ? "EXPIRY_MISMATCH" : "");
-    const eligible = describeMaterial(expectedMaterial);
-    const result = describeMaterial(scanned);
-    const action = reason === "MATERIAL_EXPIRED" ? "Scan expiry failure" : reason ? "Scan mismatch" : "2D scan verified";
-    const entry = append(actor, action, {
-      oldValue: eligible, newValue: result + " | " + imageRef + " | " + pickLocation(run.pickSlot), reason,
-      link: run.recovery, protocol: "OPC UA"
-    }, ["Original", "Accurate", "Contemporaneous"]);
-    if (reason) {
-      append(mes, "Pick inhibited", {
-        newValue: "Container held at " + pickLocation(run.pickSlot) + ". Quality disposition required.", link: entry.id, protocol: "MQTT"
-      }, ["Complete", "Consistent"]);
-      const kind = reason === "WRONG_LOT" ? "wrong-lot" : reason === "MATERIAL_EXPIRED" ? "expired-material" : "label-mismatch";
-      hold(kind, eligible, result, imageRef, entry);
-      return;
-    }
-    if (run.recoveryMode === "approve") {
-      append(run.operator, "Verified container released to robot", {
-        oldValue: run.operator + " | " + pickLocation(run.pickSlot), newValue: robot + " | " + lot + " | " + pickLocation(run.robotSlot),
-        link: entry.id, protocol: "OPC UA"
-      }, ["Attributable", "Complete"]);
-    }
-    run.recovery = "";
-    run.recoveryMode = "";
-    advance("Scan matched. The verified container is ready for transit.");
-  }
-
-  function transit() {
-    if (!run.manual) checkClock();
-    if (!run.transit) {
-      const actor = run.manual ? run.operator : robot;
-      append(actor, "Departed rack", {oldValue: pickLocation(run.robotSlot), newValue: "Corridor", protocol: "MQTT"}, ["Contemporaneous"]);
-      run.transit = "corridor";
-      run.location = "corridor";
-      append(actor, "Corridor entered", {newValue: "Approved corridor waypoint", protocol: "MQTT"}, ["Attributable", "Consistent"]);
-    } else if (!run.armed.includes("robot-stuck")) {
-      const actor = run.manual ? run.operator : robot;
-      append(actor, run.manual ? "Manual transfer performed" : "Airlock reached", {
-        oldValue: "Corridor", newValue: "Airlock / pass-through", link: run.recovery, protocol: run.manual ? "MES" : "MQTT"
-      }, ["Attributable", "Contemporaneous"]);
-      run.recovery = "";
-      run.location = "airlock";
-      advance("Container at the airlock. Verify the pass-through scan and weight, then acknowledge custody.");
-      return;
-    }
-    if (consume("robot-stuck")) {
-      const entry = append(robot, "Robot halted", {
-        oldValue: "Moving", newValue: "Stationary in corridor", reason: "ROBOT_STUCK", protocol: "MQTT"
-      }, ["Original", "Contemporaneous"]);
-      issue("robot-stuck", "Transit to the airlock", "Robot stopped in the corridor", "", entry);
-      const assignment = append(mes, "Manual task assigned", {
-        oldValue: robot, newValue: run.operator + " · collect verified container in corridor",
-        reason: "ROBOT_STUCK", link: entry.id, protocol: "OPC UA"
-      }, ["Attributable", "Complete"]);
-      run.manual = true;
-      run.manualTransit = true;
-      run.recovery = assignment.id;
-      run.summary = "Robot halted in the corridor. The assigned operator can complete the manual transfer to the airlock.";
+  function logChecks(item, scanned, fefoOk) {
+    const image = "FRAME-" + String(run.audit.length + 1).padStart(3, "0");
+    append(robot, "Label scanned", {
+      newValue: scanned.lot + " · " + image + " · " + item.name,
+      protocol: "OPC UA",
+    }, ["Original", "Contemporaneous"]);
+    const scanId = run.audit.at(-1).id;
+    append("MES-01", "Identity check passed", {
+      oldValue: item.name, newValue: item.name + " · " + scanned.lot,
+      link: scanId, protocol: "MES", outcome: "pass",
+    }, ["Accurate", "Consistent"]);
+    append("MES-01", "QC release check passed", {
+      newValue: scanned.lot + " · QC Released",
+      link: scanId, protocol: "MES", outcome: "pass",
+    }, ["Accurate", "Original"]);
+    append("MES-01", "Expiry check passed", {
+      newValue: scanned.lot + " · expiry " + scanned.expiry + " · retest in date",
+      link: scanId, protocol: "MES", outcome: "pass",
+    }, ["Contemporaneous", "Accurate"]);
+    if (fefoOk) {
+      append("MES-01", "FEFO check passed", {
+        oldValue: "FEFO " + item.lot, newValue: scanned.lot + " is the FEFO lot",
+        link: scanId, protocol: "MES", outcome: "pass",
+      }, ["Accurate", "Consistent"]);
     } else {
-      run.summary = "Container in the corridor. Continue along the approved route to the airlock.";
+      const failed = append("MES-01", "FEFO check failed", {
+        oldValue: "FEFO " + item.lot, newValue: scanned.lot + " is a newer lot",
+        reason: "NOT_FEFO", link: scanId, protocol: "MES", outcome: "fail",
+      }, ["Original", "Accurate"]);
+      run.issues.push(freezeTree({
+        kind: "fefo", expected: item.lot, observed: scanned.lot, entryId: failed.id, image,
+      }));
+      append("MES-01", "Robot hold", {
+        newValue: robot + " holding " + scanned.lot + " at rack slot " + item.newer.slot,
+        reason: "NOT_FEFO", link: failed.id, protocol: "MQTT",
+      }, ["Complete", "Contemporaneous"]);
+      run.pending = freezeTree({
+        type: "fefo", role: "reviewer", meaning: "Exception reviewed by", reasons: [...reasons.fefo],
+      });
+      run.status = "signature";
+      run.exceptionCount += 1;
     }
+    return scanId;
   }
 
-  function handover() {
-    const ref = append(run.manual ? run.operator : robot, "Pass-through checks recorded", {
-      oldValue: "Expected " + lot + " · 2.00 kg ± 0.05 kg",
-      newValue: "Scanned " + lot + " · observed 2.01 kg · within tolerance · pass-through occupied",
-      protocol: "OPC UA"
-    }, ["Accurate", "Original", "Contemporaneous"]);
-    run.recovery = ref.id;
-    run.summary = "Lot and weight passed. The operator must acknowledge receipt at Booth 01.";
-    requireSignature("handover");
+  function scan(index, newer) {
+    const item = material(index);
+    const scanned = newer ? item.newer : {lot: item.lot, expiry: item.expiry, slot: item.slot};
+    run.beat = "scan-" + item.id + (newer ? "-newer" : "");
+    run.stage = "robot";
+    const faults = newer ? ["wrong-lot"] : [];
+    setPose(pose("rack", scanned.slot, "scan", "shelf", scanned.lot, faults, {
+      subjectSlot: scanned.slot, highlight: "rack", tone: newer ? "sign" : "verify",
+      wrongSlot: newer ? scanned.slot : 0,
+    }));
+    logChecks(item, scanned, !newer);
+    run.summary = newer
+      ? "Scan decoded " + scanned.lot + ", a newer lot than FEFO " + item.lot + ". The robot is holding for review."
+      : "Scan of " + scanned.lot + " passed identity, QC release, expiry and FEFO.";
+  }
+
+  function pick(index) {
+    const item = material(index);
+    run.beat = "pick-" + item.id;
+    setPose(pose("rack", item.slot, "carry", "gripper", item.lot, [], {subjectSlot: item.slot, highlight: "rack"}));
+    append(robot, "Container picked", {
+      newValue: item.lot + " · " + item.pack + " · slot " + item.slot,
+      protocol: "OPC UA",
+    }, ["Attributable", "Original"]);
+    run.summary = robot + " picked " + item.name + " (" + item.lot + ").";
+  }
+
+  function drive(index) {
+    const item = material(index);
+    run.beat = "drive-" + item.id;
+    setPose(pose("corridor", item.slot, "drive", "gripper", item.lot, [], {subjectSlot: item.slot, highlight: "corridor"}));
+    append(robot, "Corridor entered", {
+      oldValue: "Warehouse rack slot " + item.slot, newValue: "Corridor",
+      protocol: "MQTT",
+    }, ["Contemporaneous", "Attributable"]);
+    run.summary = robot + " is in the corridor with " + item.name + ".";
+  }
+
+  function deliver(index) {
+    const item = material(index);
+    run.beat = "deliver-" + item.id;
+    setPose(pose("airlock", item.slot, "place", "hatch", item.lot, [], {subjectSlot: item.slot, highlight: "airlock"}));
+    const placed = append(robot, "Placed at pass-through", {
+      newValue: item.lot + " · prep-room pass-through",
+      protocol: "OPC UA",
+    }, ["Original", "Contemporaneous"]);
+    append("MES-01", "Location transfer recorded", {
+      oldValue: "Warehouse rack slot " + item.slot,
+      newValue: "Prep room pass-through · " + item.lot + " · " + item.need,
+      link: placed.id, protocol: "MES",
+    }, ["Complete", "Available"]);
+    run.pickList = run.pickList.map(row => row.lot === item.lot ? {...row, state: "Staged"} : row);
+    run.staged = [...run.staged, item.id];
+    run.summary = item.name + " is staged at the prep-room pass-through.";
+  }
+
+  function home(index) {
+    const item = material(index);
+    run.beat = "home-" + item.id;
+    run.trips += 1;
+    setPose(pose("dock", 1, "idle", "shelf", "", [], {}));
+    append(robot, "Returned to dock", {
+      newValue: "Fleet dock · trip " + run.trips + " of 3",
+      protocol: "MQTT",
+    }, ["Contemporaneous"]);
+    append("MES-01", "Round trip completed", {
+      newValue: item.name + " · " + item.lot + " · trip " + run.trips,
+      protocol: "MES", outcome: "pass",
+    }, ["Complete", "Consistent"]);
+    run.summary = "Trip " + run.trips + " of 3 is complete. " + item.name + " is at the prep room.";
+  }
+
+  function putBack() {
+    const item = material(1);
+    run.beat = "return-newer";
+    run.stage = "robot";
+    setPose(pose("rack", item.newer.slot, "placed", "shelf", item.newer.lot, [], {
+      subjectSlot: item.newer.slot, highlight: "rack",
+    }));
+    append(robot, "Newer lot returned", {
+      oldValue: item.newer.lot + " held by " + robot,
+      newValue: item.newer.lot + " back on rack slot " + item.newer.slot,
+      protocol: "OPC UA",
+    }, ["Original", "Attributable"]);
+    run.summary = "The newer lot is back on the rack. Drive to the FEFO lot " + item.lot + ".";
   }
 
   function reconcile() {
-    const reviewed = run.issues.map(item => item.entryId + " " + item.kind).join(" | ");
-    append(mes, "Exception register reconciled", {
-      newValue: reviewed || "No exceptions recorded", protocol: "MES"
-    }, ["Complete", "Available"]);
-    advance(run.issues.length ? "Exception evidence is linked in the roll-up. QA can review and lock the batch." :
-      "No exceptions recorded. QA can review the batch roll-up and lock the record.");
+    run.stage = "ready";
+    run.beat = "reconciled";
+    setPose(pose("dock", 1, "idle", "shelf", "", [], {highlight: "booth"}));
+    const lines = run.pickList.map(row => row.name + " " + row.lot + " " + row.state).join(" | ");
+    append("MES-01", "Staging reconciled", {
+      newValue: run.staged.length + "/3 staged · " + lines + " · open deviations 0",
+      protocol: "MES", outcome: "pass",
+    }, ["Complete", "Accurate", "Consistent"]);
+    run.batchStatus = "Ready to start";
+    append("MES-01", "Batch status updated", {
+      oldValue: "Materials not staged — cannot start",
+      newValue: "Ready to start",
+      protocol: "MES",
+    }, ["Contemporaneous", "Legible"]);
+    run.summary = "3 of 3 materials are staged, quantities and lots match, and there is no open deviation.";
   }
 
-  function review() {
-    const result = append(mes, "Batch roll-up prepared", {
-      newValue: batch + " | " + run.issues.length + " exception(s) | evidence " +
-        (run.issues.map(item => item.entryId).join(", ") || "no exceptions"),
-      protocol: "MES"
-    }, ["Complete", "Legible", "Available"]);
-    run.recovery = result.id;
-    run.summary = "Review the batch and its exceptions. QA signature locks this record.";
-    requireSignature("review");
+  function summarise() {
+    run.stage = "ready";
+    run.beat = "summary";
+    run.status = "ready";
+    const passed = run.audit.filter(entry => entry.outcome === "pass").length;
+    run.checksPassed = passed;
+    run.storyChecks = passed;
+    run.storyExceptions = run.issues.length;
+    append("MES-01", "Review by exception prepared", {
+      newValue: passed + " automated checks passed · " + run.issues.length + " exception reviewed and signed",
+      protocol: "MES",
+    }, ["Available", "Enduring", "Legible"]);
+    run.summary = "Batch B-001 is ready to start. " + passed + " automated checks passed and the FEFO exception was signed.";
   }
 
-  function relatedEntries(entryId) {
-    const issueIds = new Set(run.issues.map(item => item.entryId));
-    if (!issueIds.has(entryId)) return Object.freeze([]);
-    const original = run.audit.find(entry => entry.id === entryId);
-    const chain = new Set([entryId]);
-    const related = [];
-    for (const entry of run.audit) {
-      if (entry.id === original.link) related.push(entry);
-      if (chain.has(entry.link) && !issueIds.has(entry.id)) {
-        chain.add(entry.id);
-        related.push(entry);
-      }
-    }
-    return Object.freeze(related);
-  }
+  const script = [
+    propose, releaseOrder, receiveOrder, preflight,
+    () => approach(0), () => scan(0, false), () => pick(0), () => drive(0), () => deliver(0), () => home(0),
+    () => approach(1, true), () => scan(1, true),
+    putBack, () => approach(1, false), () => scan(1, false), () => pick(1), () => drive(1), () => deliver(1), () => home(1),
+    () => approach(2), () => scan(2, false), () => pick(2), () => drive(2), () => deliver(2), () => home(2),
+    reconcile, summarise,
+  ];
 
-  function draft() {
-    const findings = run.issues.map(item => {
-      const finding = item.kind + " at " + item.entryId + " (" + item.observed + ").";
-      const responses = relatedEntries(item.entryId).map(entry =>
-        entry.action + " at " + entry.id + " by " + entry.actor + ".");
-      return [finding, ...responses].join(" ");
-    });
-    run.draft = findings.length ? batch + " recorded " + findings.join(" ") +
-      " Review the linked dispositions against the locked record." :
-      batch + " completed with all original checks recorded. No deviation was observed.";
-    const entry = append("DRAFT-01", "Draft summary retained", {
-      newValue: run.draft, link: run.archive.entryIds.at(-1), protocol: "MES"
-    }, ["Original", "Legible"]);
-    run.draftId = entry.id;
-    run.summary = "Read the retained draft, edit the wording if needed, and sign the final addendum.";
-    requireSignature("draft");
-  }
-
-  const stages = [null, checkMaterial, createOrder, dispatchRobot, scan, transit, handover, reconcile, review, draft];
-  function step() {
-    if (run.status !== "active") return fail("Use the current order or signature control.");
-    stages[run.step]();
+  function next() {
+    if (run.status === "signature") return fail("Sign the open exception before continuing.");
+    if (run.cursor + 1 >= script.length) return fail("Staging is complete.");
+    script[run.cursor + 1]();
+    run.cursor += 1;
     return change();
-  }
-
-  function disposition(decision, userId, reason, meaning) {
-    const evidence = run.exception;
-    const actions = {approve: "Exception approved", reject: "Exception rejected", reroute: "Exception rerouted"};
-    const result = {
-      approve: "Manual recovery authorised. Select and verify eligible replacement material.",
-      reroute: "Reroute authorised. Present eligible replacement material for a fresh check.",
-      reject: "Order rejected. Material held and dispatch prohibited."
-    }[decision];
-    const signed = append(userId, actions[decision], {
-      oldValue: evidence.observed, newValue: result, reason, meaning, link: evidence.entryId
-    }, ["Attributable", "Original", "Complete"]);
-    run.summary = result;
-    run.pending = null;
-    if (decision === "reject") {
-      run.status = "rejected";
-      if (run.armed.length) {
-        run.summary += " Scheduled fault injections cleared.";
-        run.armed = [];
-      }
-      return;
-    }
-    const previousSlot = run.pickSlot;
-    run.pickSlot += 1;
-    const reroutedPick = decision === "reroute" && run.step === 4;
-    let authority = signed;
-    if (run.order) {
-      const previous = run.order;
-      if (reroutedPick) run.robotSlot = run.pickSlot;
-      run.order = freezeTree({...previous, revision: previous.revision + 1, source: pickLocation(run.pickSlot),
-        route: transportRoute(run.pickSlot, run.robotSlot)});
-      authority = append(mes, "Transport order revised", {
-        oldValue: previous.id + " revision " + previous.revision + " | " + previous.route,
-        newValue: run.order.id + " revision " + run.order.revision + " | " + run.order.route,
-        reason, link: signed.id, protocol: "VDA 5050-style order / MQTT"
-      }, ["Original", "Attributable", "Consistent"]);
-    }
-    const assignment = append(reroutedPick ? fleet : mes,
-      reroutedPick ? "Replacement pick routed" : "Replacement task assigned", {
-        oldValue: pickLocation(previousSlot) + " · original container held",
-        newValue: (reroutedPick ? robot : run.operator) + " · " + pickLocation(run.pickSlot) +
-          " · fresh verification required", reason, link: authority.id,
-        protocol: reroutedPick ? "VDA 5050-style order / MQTT" : "MES"
-      }, ["Attributable", "Consistent", "Complete"]);
-    run.recovery = assignment.id;
-    run.recoveryMode = decision;
-    run.status = "active";
-    run.exception = null;
-    if (run.step === 1) run.materialRecord = "ready";
-  }
-
-  function lock(userId, reason, meaning) {
-    const entry = append(userId, "Batch record locked", {
-      oldValue: "Open review", newValue: meaning + " | B-001 locked and retained",
-      reason, meaning, link: run.recovery
-    }, ["Attributable", "Enduring", "Available"]);
-    run.archive = freezeTree({
-      id: "EBR-B-001", batch, lockedUtc: entry.utc, entryIds: run.audit.map(row => row.id),
-      exceptions: run.issues.map(item => item.entryId), reviewer: userId
-    });
-    run.locked = true;
-    run.recovery = "";
-    advance("Batch record locked. Retrieve the record or prepare an optional summary addendum.");
   }
 
   function sign(input = {}) {
     if (run.status !== "signature" || !run.pending) return fail("There is no signature request.");
-    if (!input || typeof input !== "object") return fail("Complete the signature fields.");
-    const {userId, password, reason, meaning, decision, text} = input;
+    const {userId, password, reason, meaning} = input;
+    if (userId !== reviewer) return fail("Use the demo reviewer id already filled in.");
+    if (typeof password !== "string" || !password.length) return fail("The demo password is already filled in.");
+    if (!run.pending.reasons.includes(reason) || meaning !== run.pending.meaning) return fail("Choose a listed reason and confirm the signature meaning.");
     const pending = run.pending;
-    const userValid = pending.role === "operator" ? userId === run.operator :
-      typeof userId === "string" && /^qa[.][a-z0-9][a-z0-9._-]{0,35}$/i.test(userId);
-    if (!userValid) return fail(pending.role === "operator" ? "Use the operator ID that started this order." :
-      "Use a QA demo ID such as qa.mlee.");
-    if (typeof password !== "string" || !password.length) return fail("Enter a demo password.");
-    if (!pending.reasons.includes(reason) || meaning !== pending.meaning) return fail("Choose a listed reason and confirm the signature meaning.");
-    if (pending.type === "exception") {
-      if (!["approve", "reroute", "reject"].includes(decision)) return fail("Choose a disposition.");
-      disposition(decision, userId, reason, meaning);
+    const evidence = run.issues.at(-1);
+    append(userId, "Exception signed", {
+      oldValue: evidence ? evidence.observed : pending.type,
+      newValue: pending.type === "fefo" ? "Return the newer lot and pick the FEFO lot" : "Exception reviewed · batch remains ready to start",
+      reason, meaning, link: evidence ? evidence.entryId : "",
+    }, ["Attributable", "Enduring", "Original"]);
+    run.pending = null;
+    if (pending.type !== "fefo") {
+      run.status = "ready";
+      run.usedFaults.push(pending.type === "expired" ? "expired-material" : pending.type === "stuck" ? "robot-stuck" : "clock-drift");
+      setPose(pose("dock", 1, "idle", "shelf", "", [], {highlight: "booth"}));
+      run.summary = "The extra exception is signed. Batch B-001 stays ready to start.";
     } else {
-      if (pending.type === "draft" && (typeof text !== "string" || !text.trim() || text.length > 4000)) {
-        return fail("Enter a reviewed summary of 1 to 4000 characters.");
-      }
-      run.pending = null;
-      if (pending.type === "handover") {
-        append(userId, "Custody acknowledged", {
-          oldValue: run.manual ? "Manual carrier " + run.operator : robot,
-          newValue: "Booth 01", reason, meaning, link: run.recovery
-        }, ["Attributable", "Accurate", "Contemporaneous"]);
-        run.recovery = "";
-        run.location = "booth";
-        advance("Custody accepted at Booth 01. Reconcile the exception register.");
-      } else if (pending.type === "review") {
-        lock(userId, reason, meaning);
-      } else {
-        run.finalSummary = text.trim();
-        const final = append(userId, "Final summary signed", {
-          oldValue: run.draft, newValue: run.finalSummary, reason, meaning, link: run.draftId
-        }, ["Attributable", "Complete", "Enduring"]);
-        run.addendum = freezeTree({draft: run.draft, final: run.finalSummary, meaning,
-          reviewer: userId, draftId: run.draftId, finalId: final.id});
-        advance("Walkthrough complete. The locked batch and signed addendum are available for retrieval.");
-      }
+      run.status = "active";
+      run.summary = "Review signed. The robot will return the newer lot and pick the FEFO lot.";
     }
     return change();
   }
 
-  function skipDraft() {
-    if (!run.locked || run.step !== 9 || run.status !== "active") return fail("An optional unsigned addendum can be skipped before drafting.");
-    append(run.operator, "Summary addendum skipped", {newValue: "Optional draft declined", link: run.archive.entryIds.at(-1)}, ["Complete"]);
-    advance("Walkthrough complete. The locked batch is available for retrieval.");
-    return change();
+  function availableFaults() {
+    if (run.status !== "ready" || run.pending) return [];
+    return ["expired-material", "robot-stuck", "clock-drift"].filter(name => !run.usedFaults.includes(name));
+  }
+
+  function holdFor(type) {
+    run.pending = freezeTree({
+      type, role: "reviewer", meaning: "Exception reviewed by", reasons: [...reasons[type]],
+    });
+    run.status = "signature";
+    run.exceptionCount += 1;
   }
 
   function injectFault(name) {
-    if (!availableFaults().includes(name)) return fail("This fault is unavailable at the current stage.");
-    run.armed.push(name);
+    if (!availableFaults().includes(name)) return fail("This exception can be tried after the batch is ready to start.");
+    if (name === "expired-material") {
+      setPose(pose("rack", 3, "scan", "shelf", "LOT-E1379", ["expired"], {
+        subjectSlot: 3, expiredSlot: 3, expiredKind: "record", highlight: "rack", tone: "sign",
+      }));
+      const scan = append(robot, "Label scanned", {
+        newValue: "LOT-E1379 · extra container · expiry 2026-11-30",
+        protocol: "OPC UA",
+      }, ["Original"]);
+      const failed = append("MES-01", "Expiry check failed", {
+        oldValue: "In-date material", newValue: "LOT-E1379 expired 2026-11-30",
+        reason: "MATERIAL_EXPIRED", link: scan.id, protocol: "MES", outcome: "fail",
+      }, ["Accurate", "Original"]);
+      run.issues.push(freezeTree({kind: "expired-material", expected: "In-date lot", observed: "LOT-E1379 expired", entryId: failed.id}));
+      append("MES-01", "Robot hold", {newValue: robot + " holding expired container", link: failed.id, protocol: "MQTT"}, ["Complete"]);
+      holdFor("expired");
+      run.summary = "An extra container scanned as expired. Review it without changing the staged FEFO lots.";
+    } else if (name === "robot-stuck") {
+      setPose(pose("corridor", 1, "stuck", "shelf", "", ["stuck"], {highlight: "corridor", tone: "sign"}));
+      const halt = append(robot, "Robot halted", {
+        oldValue: "Moving", newValue: "Stationary in corridor",
+        reason: "ROBOT_STUCK", protocol: "MQTT",
+      }, ["Original", "Contemporaneous"]);
+      run.issues.push(freezeTree({kind: "robot-stuck", expected: "Return to dock", observed: "Stopped in the corridor", entryId: halt.id}));
+      holdFor("stuck");
+      run.summary = robot + " stopped in the corridor on a confirmation lap. The staged materials stay at the prep room.";
+    } else {
+      setPose(pose("dock", 1, "idle", "shelf", "", ["clock"], {highlight: "rack", tone: "sign"}));
+      const sample = append(robot, "Robot clock reported", {
+        newValue: utc(timeAt(run.audit.length) + 7 * 60 * 1000),
+        protocol: "MQTT",
+      }, ["Original", "Attributable"]);
+      const skew = append("MES-01", "Clock skew detected", {
+        oldValue: "Server time " + sample.utc,
+        newValue: "Robot clock " + sample.newValue + " (+420 s)",
+        reason: "CLOCK_DRIFT", link: sample.id, protocol: "MES", outcome: "fail",
+      }, ["Accurate", "Contemporaneous"]);
+      run.issues.push(freezeTree({kind: "clock-drift", expected: sample.utc, observed: sample.newValue, entryId: skew.id}));
+      holdFor("clock");
+      run.summary = "The robot clock is seven minutes ahead. Server time stays authoritative until you sign the review.";
+    }
     return change();
   }
 
-  function retrieve() {
-    if (!run.locked) return null;
-    return freezeTree({archive: run.archive, entries: run.audit.slice(0, run.archive.entryIds.length),
-      addendum: run.addendum});
+  function state() {
+    return freezeTree({
+      ...run,
+      audit: [...run.audit],
+      pickList: [...run.pickList],
+      staged: [...run.staged],
+      issues: [...run.issues],
+      usedFaults: [...run.usedFaults],
+      availableFaults: availableFaults(),
+      materials: materials.map(item => ({...item})),
+      scriptLength: script.length,
+    });
   }
 
   function reset() {
-    try { window.sessionStorage.removeItem(storeKey); } catch { /* Disk-open sessions may lack storage. */ }
     run = fresh();
     window.dispatchEvent(new Event("demoreset"));
     return change();
   }
 
   function auditCsv() {
-    const columns = ["seq", "id", "utc", "local", "actor", "action", "oldValue", "newValue", "reason", "link", "tags", "protocol", "meaning"];
+    const columns = ["seq", "id", "utc", "local", "actor", "action", "oldValue", "newValue", "reason", "link", "tags", "protocol", "meaning", "outcome"];
     const rows = run.audit.map(entry => columns.map(key => key === "tags" ? entry.tags.join(" | ") : entry[key]));
     const quote = value => '"' + String(value).replaceAll('"', '""') + '"';
     return [columns, ...rows].map(row => row.map(quote).join(",")).join("\r\n") + "\r\n";
@@ -565,5 +496,5 @@
     return window.cleanroomView?.snapshot() || {view: "2d", ready: false};
   }
 
-  window.demo = Object.freeze({state, start, step, sign, injectFault, auditCsv, relatedEntries, retrieve, skipDraft, reset, scene3d});
+  window.demo = Object.freeze({state, next, sign, injectFault, auditCsv, reset, scene3d});
 })();

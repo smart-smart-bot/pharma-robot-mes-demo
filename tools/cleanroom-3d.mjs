@@ -61,6 +61,7 @@ function normalize(stateOrStop, slot) {
 }
 
 function baseTarget(state) {
+  if (state.stop === "dock") return {x: -1.25, z: 1.58, yaw: 0};
   if (state.stop === "airlock") return LAYOUT.airlock;
   if (state.stop === "corridor") return LAYOUT.corridor;
   const x = LAYOUT.slotX[state.slot] || LAYOUT.slotX[1];
@@ -216,9 +217,9 @@ export function createRoom(canvas, context, light) {
       const slot = Number(key);
       const carryingThis = state.payload !== "shelf" && slot === subject && slot !== state.wrongSlot && slot !== state.expiredSlot;
       drum.visible = !carryingThis;
-      const map = slot === state.wrongSlot ? handles.maps.wrong
+      const map = slot === state.wrongSlot ? (handles.maps.newerHold || handles.maps.wrong)
         : slot === state.expiredSlot ? (state.expiredKind === "record" ? handles.maps.expiredE : handles.maps.expiredA)
-        : handles.maps.good;
+        : (handles.maps.slot && handles.maps.slot[slot]) || handles.maps.good;
       const label = drum.userData.label;
       if (label.material.map !== map) {
         label.material.map = map;

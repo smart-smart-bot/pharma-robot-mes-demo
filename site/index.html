@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#173a39">
-  <title>Batch B-001 · Robot + MES walkthrough</title>
+  <title>Batch B-001 · Material staging</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="floor.css">
@@ -13,10 +13,9 @@
   <script defer src="interface.js"></script>
 </head>
 <body>
-  <a class="skip-link" href="#mes-panel">Skip to batch controls</a>
+  <a class="skip-link" href="#mes-panel">Skip to staging controls</a>
   <svg class="symbols" aria-hidden="true">
     <symbol id="i-route" viewBox="0 0 24 24"><path d="M4 16v-5a4 4 0 0 1 4-4h8m-3-3 3 3-3 3M20 8v5a4 4 0 0 1-4 4H8m3-3-3 3 3 3"/></symbol>
-    <symbol id="i-box" viewBox="0 0 24 24"><path d="m3 7 9-5 9 5-9 5-9-5Zm0 0v10l9 5 9-5V7m-9 5v10"/></symbol>
     <symbol id="i-log" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6m-6 4h6m-6 4h4"/></symbol>
     <symbol id="i-flow" viewBox="0 0 24 24"><rect x="8.5" y="2" width="7" height="5" rx="1"/><path d="M12 7v5M5 15v-3h14v3"/><rect x="2" y="15" width="6" height="5" rx="1"/><rect x="16" y="15" width="6" height="5" rx="1"/></symbol>
     <symbol id="i-map" viewBox="0 0 24 24"><path d="m3 5 6-2 6 3 6-2v15l-6 2-6-3-6 2V5Zm6-2v15m6-12v15"/></symbol>
@@ -32,15 +31,24 @@
     </div>
   </header>
   <aside class="banner"><div><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg>Prototype for illustration, not a validated system</div></aside>
+  <nav class="flow" aria-label="Staging flow">
+    <ol id="flow-bar">
+      <li data-stage="schedule">Schedule</li>
+      <li data-stage="erp">ERP</li>
+      <li data-stage="mes">MES</li>
+      <li data-stage="robot">Robot</li>
+      <li data-stage="ready">Batch ready</li>
+    </ol>
+  </nav>
   <main class="shell">
     <div class="intro">
       <div>
-        <div class="intro-meta"><span class="mono">BATCH B-001</span><span class="status" id="run-status">Awaiting start</span></div>
-        <h1>Robot + MES walkthrough</h1>
-        <p>Move a fictional lot from staging rack to dispensing booth and follow the evidence into its electronic batch record.</p>
+        <div class="intro-meta"><span class="mono">BATCH B-001</span><span class="status" id="run-status">Scheduling</span></div>
+        <h1>Material staging before batch start</h1>
+        <p>A scheduler proposes Product X drug substance. MES will not start the batch until a mobile robot has staged every FEFO lot at the prep room.</p>
       </div>
       <div class="utilities">
-        <a class="mobile-controls" href="#mes-panel">Batch controls <span aria-hidden="true">↓</span></a>
+        <a class="mobile-controls" href="#mes-panel">Staging controls <span aria-hidden="true">↓</span></a>
         <button type="button" id="reset" class="secondary"><svg class="icon"><use href="#i-reset"/></svg>Reset</button>
         <button type="button" id="export" class="secondary"><svg class="icon"><use href="#i-download"/></svg>Export CSV</button>
       </div>
@@ -69,7 +77,7 @@
             <p id="floor-view-note" role="status">The 3D room needs a web server. Use the 2D plan below to play the batch.</p>
             <div id="scene-shell">
               <div id="floor-graphic"></div>
-              <canvas id="cleanroom-3d" role="img" aria-label="Pharma cleanroom with a mobile manipulator, staging racks, pass-through hatch and weigh booth" aria-describedby="pf-position material-result robot-cam-status" hidden></canvas>
+              <canvas id="cleanroom-3d" role="img" aria-label="Pharma cleanroom with a mobile manipulator, warehouse racks, pass-through and prep room" aria-describedby="pf-position material-result robot-cam-status" hidden></canvas>
               <canvas id="scene-overlay" aria-hidden="true" hidden></canvas>
             </div>
             <p id="robot-cam-status" class="sr" role="status"></p>
@@ -77,79 +85,73 @@
           <div id="architecture-graphic" hidden></div>
         </div>
         <dl class="telemetry">
-          <div><dt>Robot</dt><dd>AMR-01</dd></div><div><dt>Robot location</dt><dd id="location">Staging rack</dd></div><div><dt>Custody</dt><dd id="custody">Staging</dd></div>
+          <div><dt>Robot</dt><dd>AMR-01</dd></div>
+          <div><dt>Robot location</dt><dd id="location">Fleet dock</dd></div>
+          <div><dt>Trips</dt><dd id="trip-count">0 / 3</dd></div>
+          <div><dt>Custody</dt><dd id="custody">Warehouse</dd></div>
         </dl>
-        <div class="faults">
-          <div class="heading-group"><svg class="icon"><use href="#i-fault"/></svg><h3>Fault injection</h3></div>
-          <p>Queue a fault before its checkpoint to see how the batch recovers.</p>
-          <div class="fault-list" role="group" aria-label="Fault injections">
-            <button type="button" id="fault-wrong-lot" data-fault="wrong-lot"><span>Wrong lot</span><span class="fault-indicator" aria-hidden="true">+</span></button>
-            <button type="button" id="fault-expired-material" data-fault="expired-material"><span>Expired material</span><span class="fault-indicator" aria-hidden="true">+</span></button>
-            <button type="button" id="fault-robot-stuck" data-fault="robot-stuck"><span>Robot stuck</span><span class="fault-indicator" aria-hidden="true">+</span></button>
-            <button type="button" id="fault-clock-drift" data-fault="clock-drift"><span>Clock drift</span><span class="fault-indicator" aria-hidden="true">+</span></button>
+        <div class="faults" id="more-exceptions" hidden>
+          <div class="heading-group"><svg class="icon"><use href="#i-fault"/></svg><h3>Try another exception</h3></div>
+          <p>The staging run is complete. These optional cases use the same pre-filled review sign-off.</p>
+          <div class="fault-list" role="group" aria-label="Optional exceptions">
+            <button type="button" id="fault-expired-material" data-fault="expired-material" disabled><span>Expired material</span></button>
+            <button type="button" id="fault-robot-stuck" data-fault="robot-stuck" disabled><span>Robot stuck</span></button>
+            <button type="button" id="fault-clock-drift" data-fault="clock-drift" disabled><span>Clock drift</span></button>
           </div>
         </div>
       </section>
       <section id="mes-panel" class="panel" aria-labelledby="mes-title" tabindex="-1">
-        <div class="panel-head"><div class="heading-group"><svg class="icon"><use href="#i-log"/></svg><h2 id="mes-title">MES batch record</h2></div><span class="mono short-label">eBR</span></div>
-        <div class="step-section">
-          <div class="progress-title"><span>Order progress</span><span id="progress-count">0 / 9 complete</span></div>
-          <ol id="step-track" aria-label="Workflow steps"></ol>
-          <div class="step-card">
-            <p id="step-number" class="eyebrow">STEP 01 / 09</p>
-            <h3 id="step-title">Login &amp; material check</h3>
-            <p id="step-description">Start the dispense order. Verify that the lot is released, in date and assigned to this batch.</p>
-            <form id="start-order">
-              <label for="operator">Demo operator ID</label>
-              <input id="operator" name="operator" value="op.jtan" required maxlength="40" autocomplete="off" spellcheck="false">
-              <label for="material">Material record</label>
-              <select id="material" name="material">
-                <option value="ready">LOT-A1234 · Released, in date, assigned</option>
-                <option value="unreleased">LOT-C5678 · Pending release</option>
-                <option value="expired">LOT-E1379 · Expired</option>
-                <option value="unassigned">LOT-U2468 · Assigned to another batch</option>
-              </select>
-              <button class="primary" type="submit">Start order <svg class="icon"><use href="#i-arrow"/></svg></button>
-            </form>
-            <div id="stage-controls" hidden>
-              <div id="exception-evidence" class="evidence" hidden></div>
-              <div id="review-summary" hidden></div>
-              <button id="step-button" class="primary" type="button"><span>Continue</span><svg class="icon"><use href="#i-arrow"/></svg></button>
-              <button id="skip-draft" type="button" class="text-button" hidden>Finish without a draft</button>
-            </div>
-            <p id="interaction-error" class="form-error" role="alert" hidden></p>
+        <div class="panel-head">
+          <div class="heading-group"><svg class="icon"><use href="#i-log"/></svg><h2 id="mes-title">Staging record</h2></div>
+          <div class="play">
+            <button id="auto-play" type="button" aria-pressed="false">Auto-play</button>
+            <label for="play-speed">Speed</label>
+            <select id="play-speed" aria-label="Auto-play speed">
+              <option value="1">1×</option>
+              <option value="2">2×</option>
+              <option value="4">4×</option>
+            </select>
           </div>
-          <p id="material-result" role="status">Awaiting operator login and material check.</p>
-          <details id="order-details" hidden><summary>Transport order</summary><dl id="order-values" class="facts"></dl></details>
-          <details id="archive-details" hidden><summary>Retrieve locked batch record</summary><div id="archive-content"></div></details>
         </div>
-    <section id="audit-section" class="audit" aria-labelledby="audit-title">
-      <div class="panel-head">
-        <div class="heading-group"><svg class="icon"><use href="#i-log"/></svg><h2 id="audit-title">Audit trail</h2><span id="event-count" class="count">0 events</span></div>
-        <button id="lens-toggle" class="lens" aria-pressed="false" type="button"><span class="switch" aria-hidden="true"></span>ALCOA+ lens</button>
-      </div>
-      <div id="audit-scroll" tabindex="0" role="region" aria-label="Audit trail in sequence order">
-        <table><caption class="sr">Append-only event history. Times come from the simulated MES server.</caption><thead><tr><th scope="col">Entry / server time</th><th scope="col">Action &amp; evidence</th></tr></thead><tbody id="audit-body"></tbody></table>
-      </div>
-      <div id="audit-empty"><span class="empty-icon"><svg class="icon"><use href="#i-log"/></svg></span><div><strong>Awaiting first event</strong><p>Start the order to record the operator and material checks.</p></div></div>
-    </section>
+        <div class="step-section">
+          <div class="step-card">
+            <h3 id="step-title">Schedule</h3>
+            <p id="step-description">A week of line time is open. Run the scheduler.</p>
+            <div id="story-body"></div>
+            <p id="interaction-error" class="form-error" role="alert" hidden></p>
+            <button id="next" class="primary" type="button"><span id="next-label">Run scheduler</span><svg class="icon"><use href="#i-arrow"/></svg></button>
+          </div>
+          <p id="material-result" role="status" class="sr"></p>
+        </div>
+        <section id="audit-section" class="audit" aria-labelledby="audit-title">
+          <div class="panel-head">
+            <div class="heading-group"><svg class="icon"><use href="#i-log"/></svg><h2 id="audit-title">Audit trail</h2><span id="event-count" class="count">0 events</span></div>
+            <button id="lens-toggle" class="lens" aria-pressed="false" type="button"><span class="switch" aria-hidden="true"></span>ALCOA+ lens</button>
+          </div>
+          <div id="audit-scroll" tabindex="0" role="region" aria-label="Audit trail in sequence order">
+            <table><caption class="sr">Append-only event history. Times come from the simulated server clock.</caption><thead><tr><th scope="col">Entry / server time</th><th scope="col">Action &amp; evidence</th></tr></thead><tbody id="audit-body"></tbody></table>
+          </div>
+          <div id="audit-empty"><span class="empty-icon"><svg class="icon"><use href="#i-log"/></svg></span><div><strong>Awaiting the schedule</strong><p>Run the scheduler to record the first event.</p></div></div>
+        </section>
       </section>
     </div>
-    <footer><span>Fictional materials, people and records.</span><a href="#mes-panel">Back to batch controls ↑</a></footer>
+    <footer><span>Fictional materials, people and records.</span><a href="#mes-panel">Back to staging controls ↑</a></footer>
   </main>
   <dialog id="signature-dialog" aria-labelledby="sig-title" aria-describedby="sig-hint">
     <form id="signature-form">
-      <div class="dialog-head"><span class="eyebrow">ELECTRONIC SIGNATURE</span><button id="sig-close" type="button" aria-label="Close signature dialog">×</button></div>
-      <h2 id="sig-title">Sign checkpoint</h2><p id="sig-hint"></p><div id="sig-evidence" class="evidence" hidden></div>
-      <label for="sig-user">Demo user ID</label><input id="sig-user" required maxlength="40" autocomplete="off" autocapitalize="none" spellcheck="false">
-      <label for="sig-password">Demo password</label><input id="sig-password" type="password" required autocomplete="off" aria-describedby="password-hint">
-      <small id="password-hint">Enter any fictional value. It is discarded after signing.</small>
-      <div id="decision-field" hidden><label for="sig-decision">QA decision</label><select id="sig-decision"><option value="">Choose a disposition</option><option value="approve">Authorise manual override</option><option value="reroute">Reroute for replacement</option><option value="reject">Reject the order</option></select></div>
+      <div class="dialog-head"><span class="eyebrow">REVIEW BY EXCEPTION</span><button id="sig-close" type="button" aria-label="Close signature dialog">×</button></div>
+      <h2 id="sig-title">Sign the exception</h2>
+      <p id="sig-hint">Demo credentials are already filled in. Choose a reason. The password is masked and discarded.</p>
+      <div id="sig-evidence" class="evidence" hidden></div>
+      <label for="sig-user">Demo user ID</label>
+      <input id="sig-user" required maxlength="40" autocomplete="off" autocapitalize="none" spellcheck="false" value="demo.reviewer">
+      <label for="sig-password">Demo password</label>
+      <input id="sig-password" type="password" required autocomplete="off" value="demo-only" aria-describedby="password-hint">
+      <small id="password-hint">Fake demo password, already filled in and masked. It is discarded after signing.</small>
       <label for="sig-reason">Reason code</label><select id="sig-reason" required></select>
-      <label for="sig-meaning">Meaning of signature</label><input id="sig-meaning" readonly>
-      <div id="draft-field" hidden><label for="sig-text">Reviewed deviation summary</label><textarea id="sig-text" rows="4" maxlength="4000"></textarea></div>
+      <label for="sig-meaning">Meaning of signature</label><input id="sig-meaning" readonly value="Exception reviewed by">
       <p id="sig-error" role="alert" class="form-error" hidden></p>
-      <div class="dialog-actions"><button id="sig-cancel" class="secondary" type="button">Cancel</button><button id="sign-submit" class="primary" type="submit">Sign record</button></div>
+      <div class="dialog-actions"><button id="sig-cancel" class="secondary" type="button">Cancel</button><button id="sign-submit" class="primary" type="submit">Sign</button></div>
     </form>
   </dialog>
   <script type="module">
