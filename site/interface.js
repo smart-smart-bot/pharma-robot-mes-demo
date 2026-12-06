@@ -7,23 +7,16 @@
   const fast = new URLSearchParams(location.search).get("fast") === "1";
   const stages = ["schedule", "erp", "mes", "robot", "ready"];
   const stageLabels = {schedule: "Schedule", erp: "ERP", mes: "MES", robot: "Robot", ready: "Batch ready"};
-  const reasonLabels = {
-    FEFO_REQUIRED: "Enforce the FEFO lot",
-    LOT_MISPICK: "Wrong container presented",
-    QUARANTINE: "Quarantine the container",
-    MATERIAL_DISCREPANCY: "Material discrepancy",
-    MANUAL_RECOVERY: "Manual recovery",
-    ROBOT_CLEARED: "Robot cleared",
-    SERVER_TIME: "Keep server time",
-    CLOCK_CORRECTED: "Clock corrected",
+  const locations = {
+    dock: "Fleet dock", rack: "Warehouse rack", corridor: "Corridor",
+    airlock: "Prep room pass-through", quarantine: "Reject bay",
   };
-  const locations = {dock: "Fleet dock", rack: "Warehouse rack", corridor: "Corridor", airlock: "Prep room pass-through"};
-  let lens = false;
   let architecture = false;
   let shownSignature = null;
   let playing = false;
   let timer = 0;
   let renderedAudit = [];
+  let chosenReason = "";
 
   function element(tag, text, className) {
     const node = document.createElement(tag);
@@ -53,7 +46,7 @@
     playing = false;
     clearTimeout(timer);
     $("auto-play").setAttribute("aria-pressed", "false");
-    $("auto-play").textContent = "Auto-play";
+    $("auto-play").textContent = "Resume";
   }
 
   function queuePlay() {
@@ -63,6 +56,7 @@
     if (current.pending) return;
     if (current.status === "ready") {
       stopPlay();
+      $("auto-play").textContent = "Pause";
       return;
     }
     timer = setTimeout(() => {
@@ -72,6 +66,16 @@
         showError(result.error);
       }
     }, delay());
+  }
+
+  function kick() {
+    playing = true;
+    $("auto-play").setAttribute("aria-pressed", "true");
+    $("auto-play").textContent = "Pause";
+    const current = demo.state();
+    if (current.pending || current.status === "ready") return;
+    const result = demo.next();
+    if (!result.ok) stopPlay();
   }
 
   function buildRow(row) {
@@ -93,10 +97,6 @@
     if (row.meaning) action.append(element("small", "Signed · " + row.meaning));
     if (row.reason) action.append(element("small", "Reason · " + row.reason));
     if (row.protocol) action.append(element("small", "Channel · " + row.protocol));
-    const tags = element("div", undefined, "tag-cell");
-    for (const tag of row.tags) tags.append(element("span", tag, "principle"));
-    tags.hidden = !lens;
-    action.append(tags);
     tr.append(identity, action);
     return tr;
   }
@@ -114,6 +114,26 @@
     $("event-count").textContent = s.audit.length + (s.audit.length === 1 ? " event" : " events");
     $("audit-empty").hidden = !!s.audit.length;
     $("audit-scroll").classList.toggle("has-events", !!s.audit.length);
+  }
+
+  function renderExceptions(s) {
+    const body = $("exceptions-body");
+    body.replaceChildren();
+    $("exceptions-empty").hidden = s.exceptions.length > 0;
+    $("exception-count").textContent = String(s.exceptions.length);
+    for (const row of s.exceptions) {
+      const tr = element("tr");
+      tr.className = row.status === "Open" ? "exception-open" : "exception-closed";
+      const stamp = row.time ? row.time.slice(11, 19) : "";
+      tr.append(
+        element("td", stamp),
+        element("td", row.step),
+        element("td", row.severity),
+        element("td", row.status),
+        element("td", row.signer || "—"),
+      );
+      body.append(tr);
+    }
   }
 
   function weekBoard(s) {
@@ -141,14 +161,12 @@
       : s.stage;
     host.replaceChildren();
     if (view === "schedule") {
-      host.append(element("p", "The optimiser balances equipment, material availability and the people roster."));
+      host.append(element("p", "The scheduler balances equipment, material availability and the people roster, then releases the slot on its own."));
       host.append(weekBoard(s));
-      host.append(element("p", s.proposal
-        ? "Proposed: Batch B-001 · Tue 08:00 · Line 1 · Product X drug substance · 200 L. Prep room is clear and three FEFO lots are on hand."
-        : "Tue early shift has two staging operators. Line 1 and the prep room are free. Run the scheduler.", "story-note"));
+      if (s.proposal) host.append(element("p", "Scheduled: Batch B-001 · Tue 08:00 · Line 1 · Product X drug substance · 200 L.", "story-note"));
     } else if (view === "erp") {
       const order = s.order;
-      host.append(element("p", "Generic ERP process order. No vendor system is connected."));
+      host.append(element("p", "ERP created and released this process order automatically."));
       const info = element("dl", undefined, "facts");
       facts(info, [["Order no.", order.number], ["Product", order.product], ["Batch", order.batch], ["Batch size", order.size],
         ["Recipe", order.recipe + " version " + order.recipeVersion], ["Status", order.status], ["Start", order.due]]);
@@ -161,7 +179,7 @@
       }
       host.append(element("h3", "Bill of materials"), bom);
     } else if (view === "mes") {
-      host.append(element("p", "ISA-95 message arrived from ERP. MES built the batch from the approved, version-locked recipe.", "story-note"));
+      host.append(element("p", "ISA-95 handoff received. The batch record comes from the version-locked master recipe.", "story-note"));
       host.append(element("p", s.batchStatus, "status-chip"));
       const list = element("ul", undefined, "bom");
       for (const row of s.pickList) {
@@ -171,7 +189,7 @@
       }
       host.append(element("h3", "Material pick list"), list);
     } else if (view === "robot" || view === "reconcile") {
-      host.append(element("p", "Trip " + s.trips + " of 3 · " + (s.staged.length) + " staged", "story-note"));
+      host.append(element("p", "Trip " + (s.activeTrip || s.trips) + " of 3 · " + s.staged.length + " staged", "story-note"));
       const list = element("ul", undefined, "bom");
       for (const row of s.pickList) {
         const item = element("li");
@@ -179,15 +197,16 @@
         list.append(item);
       }
       host.append(list);
-      if (view === "reconcile") host.append(element("p", "3/3 staged. Quantities and lots match. No open deviations.", "status-chip"));
+      if (s.beat === "scan-kit-expired") host.append(element("p", "Robot stopped. LOT-K1099 expired 2026-11-15, before the server date 2026-12-08.", "status-chip"));
+      if (view === "reconcile") host.append(element("p", "3/3 staged. The expired container is in quarantine and the replacement lot is in the prep room.", "status-chip"));
     } else {
       const passed = s.storyChecks || s.checksPassed;
-      const exceptions = s.storyExceptions || 1;
+      const exceptions = s.storyExceptions || s.exceptions.length || 1;
       host.append(element("p", "Batch status", "eyebrow"), element("p", "Ready to start", "status-chip"));
       const info = element("dl", undefined, "facts");
       facts(info, [
         ["Automated checks passed", String(passed)],
-        ["Exceptions reviewed and signed", String(exceptions)],
+        ["Exceptions signed", String(exceptions)],
         ["Open deviations", "0"],
         ["Staged", s.staged.length + " / 3"],
       ]);
@@ -197,21 +216,16 @@
       jump.id = "show-audit";
       host.append(jump);
     }
-    $("step-title").textContent = view === "summary" ? "Review by exception" : stageLabels[s.stage];
+    $("step-title").textContent = view === "summary" ? "Batch ready" : stageLabels[s.stage];
     $("step-description").textContent = s.summary;
-    $("next").hidden = s.status === "ready";
-    $("next-label").textContent = s.status === "signature" ? "Review exception"
-      : s.cursor < 0 ? "Run scheduler" : s.beat === "reconciled" ? "Show summary" : "Next";
   }
 
   function renderFlow(s) {
-    const order = stages;
-    const current = s.stage;
     for (const node of $("flow-bar").querySelectorAll("[data-stage]")) {
       const stage = node.dataset.stage;
-      const done = order.indexOf(stage) < order.indexOf(current);
+      const done = stages.indexOf(stage) < stages.indexOf(s.stage);
       node.classList.toggle("done", done);
-      if (stage === current) node.setAttribute("aria-current", "step");
+      if (stage === s.stage) node.setAttribute("aria-current", "step");
       else node.removeAttribute("aria-current");
     }
   }
@@ -244,57 +258,75 @@
     $("location").textContent = pose.stop === "rack" ? "Warehouse slot " + pose.slot : locations[pose.stop] || pose.stop;
     $("custody").textContent = pose.payload === "gripper" ? "AMR-01" : pose.payload === "hatch" ? "Prep room" : s.staged.length ? "Prep room / dock" : "Warehouse";
     $("trip-count").textContent = s.trips + " / 3";
+    $("alarm").hidden = !(s.pending && s.pending.type === "expired");
+  }
+
+  function refreshSign() {
+    const other = chosenReason === "OTHER";
+    $("other-field").hidden = !other;
+    const textOk = !other || $("sig-text").value.trim().length > 0;
+    $("sign-submit").disabled = !chosenReason || !textOk;
+  }
+
+  function chooseReason(reason, label) {
+    chosenReason = reason;
+    $("reason-button").textContent = label;
+    $("reason-list").hidden = true;
+    $("reason-button").setAttribute("aria-expanded", "false");
+    for (const option of $("reason-list").querySelectorAll("[role=option]")) {
+      option.setAttribute("aria-selected", String(option.dataset.reason === reason));
+    }
+    if (reason !== "OTHER") $("sig-text").value = "";
+    refreshSign();
   }
 
   function openSignature(s) {
     const pending = s.pending;
-    if (!pending || shownSignature === pending) {
-      if (pending && !dialog.open) dialog.showModal();
-      return;
-    }
+    if (!pending) return;
     $("sig-user").value = "demo.reviewer";
     $("sig-password").value = "demo-only";
     $("sig-meaning").value = pending.meaning;
-    $("sig-reason").replaceChildren(new Option("Choose a reason code", ""));
-    for (const reason of pending.reasons) $("sig-reason").add(new Option((reasonLabels[reason] || reason) + " · " + reason, reason));
-    $("sig-error").hidden = true;
     const evidence = s.issues.at(-1);
     const box = $("sig-evidence");
     if (evidence) {
       box.hidden = false;
       box.replaceChildren(element("strong", "Expected " + evidence.expected), element("p", "Observed " + evidence.observed));
     } else box.hidden = true;
-    shownSignature = pending;
+    if (shownSignature !== pending) {
+      chosenReason = "";
+      $("reason-button").textContent = "Choose a reason";
+      $("sig-text").value = "";
+      $("other-field").hidden = true;
+      $("reason-list").hidden = true;
+      $("reason-button").setAttribute("aria-expanded", "false");
+      $("sign-submit").disabled = true;
+      $("sig-error").hidden = true;
+      shownSignature = pending;
+    }
     if (!dialog.open) dialog.showModal();
-    $("sig-reason").focus();
   }
 
   function closeSignature() {
+    $("reason-list").hidden = true;
+    $("reason-button").setAttribute("aria-expanded", "false");
     if (dialog.open) dialog.close();
   }
 
   function render() {
     const s = demo.state();
     if (s.cursor < 0 && s.audit.length === 0) {
-      lens = architecture = false;
-      $("lens-toggle").setAttribute("aria-pressed", "false");
+      architecture = false;
       shownSignature = null;
       closeSignature();
     }
-    $("run-status").textContent = s.status === "ready" ? "Ready to start" : s.status === "signature" ? "Review required" : s.batchStatus || "Scheduling";
+    $("run-status").textContent = s.status === "ready" ? "Ready to start" : s.status === "signature" ? "Human intervention" : s.batchStatus || "Running";
     $("run-status").dataset.status = s.status === "ready" ? "complete" : s.status === "signature" ? "signature" : "active";
     renderFlow(s);
     renderStory(s);
     renderAudit(s);
+    renderExceptions(s);
     renderPlant(s);
     $("material-result").textContent = s.summary;
-    for (const node of document.querySelectorAll("[data-fault]")) {
-      const name = node.dataset.fault;
-      const armed = s.pending && ((name === "expired-material" && s.pending.type === "expired") || (name === "robot-stuck" && s.pending.type === "stuck") || (name === "clock-drift" && s.pending.type === "clock"));
-      node.disabled = !s.availableFaults.includes(name);
-      node.setAttribute("aria-pressed", String(!!armed || s.usedFaults.includes(name)));
-    }
-    $("more-exceptions").hidden = s.status !== "ready" && s.beat !== "summary";
     if (!s.pending) {
       shownSignature = null;
       closeSignature();
@@ -302,28 +334,9 @@
     showError();
   }
 
-  $("next").addEventListener("click", () => {
-    const s = demo.state();
-    if (s.pending) {
-      openSignature(s);
-      return;
-    }
-    const result = demo.next();
-    if (!result.ok) showError(result.error);
-  });
   $("auto-play").addEventListener("click", () => {
-    playing = !playing;
-    $("auto-play").setAttribute("aria-pressed", String(playing));
-    $("auto-play").textContent = playing ? "Pause" : "Auto-play";
-    if (!playing) {
-      clearTimeout(timer);
-      return;
-    }
-    const current = demo.state();
-    if (!current.pending && current.status !== "ready") {
-      const result = demo.next();
-      if (!result.ok) stopPlay();
-    } else queuePlay();
+    if (playing) stopPlay();
+    else kick();
   });
   $("play-speed").addEventListener("change", () => {
     if (playing) queuePlay();
@@ -331,16 +344,12 @@
   $("reset").addEventListener("click", () => {
     stopPlay();
     renderedAudit = [];
+    shownSignature = null;
     demo.reset();
-    $("next").focus();
+    kick();
   });
   $("arch-toggle").addEventListener("click", () => { architecture = !architecture; renderPlant(demo.state()); });
   $("map-toggle").addEventListener("click", () => { architecture = false; renderPlant(demo.state()); });
-  $("lens-toggle").addEventListener("click", () => {
-    lens = !lens;
-    $("lens-toggle").setAttribute("aria-pressed", String(lens));
-    document.querySelectorAll(".tag-cell").forEach(cell => { cell.hidden = !lens; });
-  });
   $("export").addEventListener("click", () => {
     const url = URL.createObjectURL(new Blob([demo.auditCsv()], {type: "text/csv;charset=utf-8"}));
     const link = element("a");
@@ -351,32 +360,29 @@
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
-  for (const node of document.querySelectorAll("[data-fault]")) {
-    node.addEventListener("click", () => {
-      const result = demo.injectFault(node.dataset.fault);
-      if (!result.ok) showError(result.error);
-    });
-  }
+  $("reason-button").addEventListener("click", () => {
+    const open = $("reason-list").hidden;
+    $("reason-list").hidden = !open;
+    $("reason-button").setAttribute("aria-expanded", String(open));
+  });
+  $("reason-list").addEventListener("click", event => {
+    const option = event.target.closest("[data-reason]");
+    if (!option) return;
+    chooseReason(option.dataset.reason, option.textContent);
+  });
+  $("sig-text").addEventListener("input", refreshSign);
   $("sig-close").addEventListener("click", closeSignature);
   $("sig-cancel").addEventListener("click", closeSignature);
-  dialog.addEventListener("close", () => {
-    if (!$("next").hidden) $("next").focus();
-  });
-  dialog.addEventListener("keydown", event => {
-    if (event.key !== "Tab") return;
-    const controls = Array.from(dialog.querySelectorAll("button, input, select")).filter(node => !node.disabled && node.getClientRects().length);
-    const first = controls[0];
-    const last = controls.at(-1);
-    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-    if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
-  });
+  $("alarm").addEventListener("click", () => openSignature(demo.state()));
   $("signature-form").addEventListener("submit", event => {
     event.preventDefault();
+    if ($("sign-submit").disabled) return;
     const result = demo.sign({
       userId: $("sig-user").value.trim(),
       password: $("sig-password").value,
-      reason: $("sig-reason").value,
+      reason: chosenReason,
       meaning: $("sig-meaning").value,
+      text: $("sig-text").value,
     });
     if (!result.ok) {
       $("sig-error").hidden = false;
@@ -390,4 +396,5 @@
     if (playing) queuePlay();
   });
   render();
+  kick();
 })();

@@ -4,7 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#173a39">
-  <title>Batch B-001 · Material staging</title>
+  <title>Lights-Out Material Staging: MES x Robotics</title>
+  <meta name="description" content="From schedule to batch-ready, no human in the loop until it matters. Prototype for illustration, not a validated system.">
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="floor.css">
@@ -26,11 +27,12 @@
     <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-11v2"/></symbol>
   </svg>
   <header class="masthead">
-    <div class="masthead-inner"><div class="wordmark"><span class="mark"><svg class="icon"><use href="#i-route"/></svg></span> Batch record lab</div>
+    <div class="masthead-inner"><div class="wordmark"><span class="mark"><svg class="icon"><use href="#i-route"/></svg></span> Lights-Out Material Staging: MES x Robotics</div>
       <a class="mast-link" href="#audit-section">Audit trail <span aria-hidden="true">↘</span></a>
     </div>
   </header>
   <aside class="banner"><div><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg>Prototype for illustration, not a validated system</div></aside>
+  <div id="alarm" class="alarm" role="alert" hidden>Human intervention required — expired material on the robot</div>
   <nav class="flow" aria-label="Staging flow">
     <ol id="flow-bar">
       <li data-stage="schedule">Schedule</li>
@@ -44,12 +46,12 @@
     <div class="intro">
       <div>
         <div class="intro-meta"><span class="mono">BATCH B-001</span><span class="status" id="run-status">Scheduling</span></div>
-        <h1>Material staging before batch start</h1>
-        <p>A scheduler proposes Product X drug substance. MES will not start the batch until a mobile robot has staged every FEFO lot at the prep room.</p>
+        <h1>Lights-Out Material Staging: MES x Robotics</h1>
+        <p>From schedule to batch-ready, no human in the loop until it matters.</p>
       </div>
       <div class="utilities">
         <a class="mobile-controls" href="#mes-panel">Staging controls <span aria-hidden="true">↓</span></a>
-        <button type="button" id="reset" class="secondary"><svg class="icon"><use href="#i-reset"/></svg>Reset</button>
+        <button type="button" id="reset" class="secondary"><svg class="icon"><use href="#i-reset"/></svg>Restart</button>
         <button type="button" id="export" class="secondary"><svg class="icon"><use href="#i-download"/></svg>Export CSV</button>
       </div>
     </div>
@@ -90,21 +92,23 @@
           <div><dt>Trips</dt><dd id="trip-count">0 / 3</dd></div>
           <div><dt>Custody</dt><dd id="custody">Warehouse</dd></div>
         </dl>
-        <div class="faults" id="more-exceptions" hidden>
-          <div class="heading-group"><svg class="icon"><use href="#i-fault"/></svg><h3>Try another exception</h3></div>
-          <p>The staging run is complete. These optional cases use the same pre-filled review sign-off.</p>
-          <div class="fault-list" role="group" aria-label="Optional exceptions">
-            <button type="button" id="fault-expired-material" data-fault="expired-material" disabled><span>Expired material</span></button>
-            <button type="button" id="fault-robot-stuck" data-fault="robot-stuck" disabled><span>Robot stuck</span></button>
-            <button type="button" id="fault-clock-drift" data-fault="clock-drift" disabled><span>Clock drift</span></button>
+        <section id="exceptions" class="exceptions" aria-labelledby="exceptions-title">
+          <div class="heading-group"><svg class="icon"><use href="#i-fault"/></svg><h3 id="exceptions-title">Exceptions</h3><span id="exception-count" class="count">0</span></div>
+          <p id="exceptions-empty">No exceptions yet.</p>
+          <div class="exception-scroll">
+            <table>
+              <caption class="sr">Exceptions raised during staging.</caption>
+              <thead><tr><th>Time</th><th>Step</th><th>Severity</th><th>Status</th><th>Signed by</th></tr></thead>
+              <tbody id="exceptions-body"></tbody>
+            </table>
           </div>
-        </div>
+        </section>
       </section>
       <section id="mes-panel" class="panel" aria-labelledby="mes-title" tabindex="-1">
         <div class="panel-head">
           <div class="heading-group"><svg class="icon"><use href="#i-log"/></svg><h2 id="mes-title">Staging record</h2></div>
           <div class="play">
-            <button id="auto-play" type="button" aria-pressed="false">Auto-play</button>
+            <button id="auto-play" type="button" aria-pressed="true">Pause</button>
             <label for="play-speed">Speed</label>
             <select id="play-speed" aria-label="Auto-play speed">
               <option value="1">1×</option>
@@ -119,15 +123,13 @@
             <p id="step-description">A week of line time is open. Run the scheduler.</p>
             <div id="story-body"></div>
             <p id="interaction-error" class="form-error" role="alert" hidden></p>
-            <button id="next" class="primary" type="button"><span id="next-label">Run scheduler</span><svg class="icon"><use href="#i-arrow"/></svg></button>
           </div>
           <p id="material-result" role="status" class="sr"></p>
         </div>
         <section id="audit-section" class="audit" aria-labelledby="audit-title">
           <div class="panel-head">
             <div class="heading-group"><svg class="icon"><use href="#i-log"/></svg><h2 id="audit-title">Audit trail</h2><span id="event-count" class="count">0 events</span></div>
-            <button id="lens-toggle" class="lens" aria-pressed="false" type="button"><span class="switch" aria-hidden="true"></span>ALCOA+ lens</button>
-          </div>
+            </div>
           <div id="audit-scroll" tabindex="0" role="region" aria-label="Audit trail in sequence order">
             <table><caption class="sr">Append-only event history. Times come from the simulated server clock.</caption><thead><tr><th scope="col">Entry / server time</th><th scope="col">Action &amp; evidence</th></tr></thead><tbody id="audit-body"></tbody></table>
           </div>
@@ -140,18 +142,29 @@
   <dialog id="signature-dialog" aria-labelledby="sig-title" aria-describedby="sig-hint">
     <form id="signature-form">
       <div class="dialog-head"><span class="eyebrow">REVIEW BY EXCEPTION</span><button id="sig-close" type="button" aria-label="Close signature dialog">×</button></div>
-      <h2 id="sig-title">Sign the exception</h2>
-      <p id="sig-hint">Demo credentials are already filled in. Choose a reason. The password is masked and discarded.</p>
+      <h2 id="sig-title">Human intervention required</h2>
+      <p id="sig-hint">The third pick is expired. Demo credentials are already filled in. Choose why you are releasing the robot. The password is masked and discarded.</p>
       <div id="sig-evidence" class="evidence" hidden></div>
       <label for="sig-user">Demo user ID</label>
       <input id="sig-user" required maxlength="40" autocomplete="off" autocapitalize="none" spellcheck="false" value="demo.reviewer">
       <label for="sig-password">Demo password</label>
       <input id="sig-password" type="password" required autocomplete="off" value="demo-only" aria-describedby="password-hint">
       <small id="password-hint">Fake demo password, already filled in and masked. It is discarded after signing.</small>
-      <label for="sig-reason">Reason code</label><select id="sig-reason" required></select>
+      <label id="reason-label">Reason</label>
+      <button id="reason-button" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="reason-list">Choose a reason</button>
+      <ul id="reason-list" role="listbox" aria-labelledby="reason-label" hidden>
+        <li role="option" data-reason="EXPIRED_REJECT" tabindex="-1">Expired material – reject and request replacement lot</li>
+        <li role="option" data-reason="EXPIRY_ENTRY_ERROR" tabindex="-1">Expiry data entry error – verified with QA</li>
+        <li role="option" data-reason="QUARANTINE" tabindex="-1">Quarantine and investigate</li>
+        <li role="option" data-reason="OTHER" tabindex="-1">Other</li>
+      </ul>
+      <div id="other-field" hidden>
+        <label for="sig-text">Other reason</label>
+        <textarea id="sig-text" rows="3" maxlength="500"></textarea>
+      </div>
       <label for="sig-meaning">Meaning of signature</label><input id="sig-meaning" readonly value="Exception reviewed by">
       <p id="sig-error" role="alert" class="form-error" hidden></p>
-      <div class="dialog-actions"><button id="sig-cancel" class="secondary" type="button">Cancel</button><button id="sign-submit" class="primary" type="submit">Sign</button></div>
+      <div class="dialog-actions"><button id="sig-cancel" class="secondary" type="button">Cancel</button><button id="sign-submit" class="primary" type="submit" disabled>Sign</button></div>
     </form>
   </dialog>
   <script type="module">

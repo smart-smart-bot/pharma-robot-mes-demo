@@ -7,17 +7,13 @@
   const robot = "AMR-01";
   const materials = [
     {id: "media", name: "Media powder", need: "20 kg", pack: "2 × 10 kg drum", slot: 1, lot: "LOT-M1044", expiry: "2028-04-30"},
-    {id: "buffer", name: "Buffer salt", need: "25 kg", pack: "1 × 25 kg drum", slot: 2, lot: "LOT-B2208", expiry: "2027-11-30",
-      newer: {lot: "LOT-B2411", expiry: "2028-09-30", slot: 3}},
-    {id: "kit", name: "Single-use bag kit", need: "1 kit", pack: "1 × kit", slot: 4, lot: "LOT-K3302", expiry: "2028-01-15"},
+    {id: "buffer", name: "Buffer salt", need: "25 kg", pack: "1 × 25 kg drum", slot: 2, lot: "LOT-B2208", expiry: "2027-11-30"},
+    {id: "kit", name: "Single-use bag kit", need: "1 kit", pack: "1 × kit", slot: 4, lot: "LOT-K3302", expiry: "2028-01-15",
+      expired: {lot: "LOT-K1099", expiry: "2026-11-15", slot: 3}},
   ];
+  const serverDay = "2026-12-08";
   const reviewer = "demo.reviewer";
-  const reasons = {
-    fefo: ["FEFO_REQUIRED", "LOT_MISPICK"],
-    expired: ["QUARANTINE", "MATERIAL_DISCREPANCY"],
-    stuck: ["MANUAL_RECOVERY", "ROBOT_CLEARED"],
-    clock: ["SERVER_TIME", "CLOCK_CORRECTED"],
-  };
+  const expiryReasons = ["EXPIRED_REJECT", "EXPIRY_ENTRY_ERROR", "QUARANTINE", "OTHER"];
 
   function freezeTree(value) {
     if (value && typeof value === "object" && !Object.isFrozen(value)) {
@@ -30,9 +26,9 @@
   function fresh() {
     return {
       cursor: -1, beat: "board", status: "active", stage: "schedule",
-      summary: "A week of line time is open. Run the scheduler.",
+      summary: "The scheduler is balancing equipment, materials and the roster.",
       proposal: null, order: null, batchStatus: "", pickList: [],
-      staged: [], trips: 0, issues: [], pending: null, usedFaults: [],
+      staged: [], trips: 0, issues: [], exceptions: [], pending: null, usedFaults: [],
       audit: [], pose: pose("dock", 1, "idle", "shelf", "", []),
       checksPassed: 0, storyChecks: 0, storyExceptions: 0, exceptionCount: 0,
     };
@@ -185,12 +181,13 @@
     run.summary = "Prep room and " + robot + " are clear. The fleet manager has the mission. Start the first trip.";
   }
 
-  function approach(index, newer) {
+  function approach(index, scanned) {
     const item = material(index);
-    const slot = newer ? item.newer.slot : item.slot;
-    const lot = newer ? item.newer.lot : item.lot;
-    run.beat = "approach-" + item.id + (newer ? "-newer" : "");
+    const slot = scanned ? scanned.slot : item.slot;
+    const lot = scanned ? scanned.lot : item.lot;
+    run.beat = "approach-" + item.id + (scanned ? "-expired" : "");
     run.stage = "robot";
+    run.activeTrip = index + 1;
     setPose(pose("rack", slot, "approach", "shelf", lot, [], {subjectSlot: slot, highlight: "rack"}));
     append(robot, "Driving to warehouse rack", {
       newValue: item.name + " · rack slot " + slot,
@@ -199,7 +196,7 @@
     run.summary = robot + " is driving to the warehouse rack for " + item.name + ".";
   }
 
-  function logChecks(item, scanned, fefoOk) {
+  function logPass(item, scanned) {
     const image = "FRAME-" + String(run.audit.length + 1).padStart(3, "0");
     append(robot, "Label scanned", {
       newValue: scanned.lot + " · " + image + " · " + item.name,
@@ -215,49 +212,71 @@
       link: scanId, protocol: "MES", outcome: "pass",
     }, ["Accurate", "Original"]);
     append("MES-01", "Expiry check passed", {
-      newValue: scanned.lot + " · expiry " + scanned.expiry + " · retest in date",
+      newValue: scanned.lot + " · expiry " + scanned.expiry + " · after " + serverDay,
       link: scanId, protocol: "MES", outcome: "pass",
     }, ["Contemporaneous", "Accurate"]);
-    if (fefoOk) {
-      append("MES-01", "FEFO check passed", {
-        oldValue: "FEFO " + item.lot, newValue: scanned.lot + " is the FEFO lot",
-        link: scanId, protocol: "MES", outcome: "pass",
-      }, ["Accurate", "Consistent"]);
-    } else {
-      const failed = append("MES-01", "FEFO check failed", {
-        oldValue: "FEFO " + item.lot, newValue: scanned.lot + " is a newer lot",
-        reason: "NOT_FEFO", link: scanId, protocol: "MES", outcome: "fail",
-      }, ["Original", "Accurate"]);
-      run.issues.push(freezeTree({
-        kind: "fefo", expected: item.lot, observed: scanned.lot, entryId: failed.id, image,
-      }));
-      append("MES-01", "Robot hold", {
-        newValue: robot + " holding " + scanned.lot + " at rack slot " + item.newer.slot,
-        reason: "NOT_FEFO", link: failed.id, protocol: "MQTT",
-      }, ["Complete", "Contemporaneous"]);
-      run.pending = freezeTree({
-        type: "fefo", role: "reviewer", meaning: "Exception reviewed by", reasons: [...reasons.fefo],
-      });
-      run.status = "signature";
-      run.exceptionCount += 1;
-    }
+    append("MES-01", "FEFO check passed", {
+      oldValue: "FEFO " + item.lot, newValue: scanned.lot + " is the FEFO lot",
+      link: scanId, protocol: "MES", outcome: "pass",
+    }, ["Accurate", "Consistent"]);
     return scanId;
   }
 
-  function scan(index, newer) {
+  function scan(index) {
     const item = material(index);
-    const scanned = newer ? item.newer : {lot: item.lot, expiry: item.expiry, slot: item.slot};
-    run.beat = "scan-" + item.id + (newer ? "-newer" : "");
+    const scanned = {lot: item.lot, expiry: item.expiry, slot: item.slot};
+    run.beat = "scan-" + item.id;
     run.stage = "robot";
-    const faults = newer ? ["wrong-lot"] : [];
-    setPose(pose("rack", scanned.slot, "scan", "shelf", scanned.lot, faults, {
-      subjectSlot: scanned.slot, highlight: "rack", tone: newer ? "sign" : "verify",
-      wrongSlot: newer ? scanned.slot : 0,
+    setPose(pose("rack", scanned.slot, "scan", "shelf", scanned.lot, [], {
+      subjectSlot: scanned.slot, highlight: "rack",
     }));
-    logChecks(item, scanned, !newer);
-    run.summary = newer
-      ? "Scan decoded " + scanned.lot + ", a newer lot than FEFO " + item.lot + ". The robot is holding for review."
-      : "Scan of " + scanned.lot + " passed identity, QC release, expiry and FEFO.";
+    logPass(item, scanned);
+    run.summary = "Scan of " + scanned.lot + " passed identity, QC release, expiry and FEFO.";
+  }
+
+  function scanExpired() {
+    const item = material(2);
+    const scanned = item.expired;
+    run.beat = "scan-kit-expired";
+    run.stage = "robot";
+    run.activeTrip = 3;
+    setPose(pose("rack", scanned.slot, "scan", "shelf", scanned.lot, ["expired"], {
+      subjectSlot: scanned.slot, highlight: "rack", tone: "sign",
+      expiredSlot: scanned.slot, expiredKind: "record",
+    }));
+    const image = "FRAME-" + String(run.audit.length + 1).padStart(3, "0");
+    const scan = append(robot, "Label scanned", {
+      newValue: scanned.lot + " · " + image + " · " + item.name + " · expiry " + scanned.expiry,
+      protocol: "OPC UA",
+    }, ["Original", "Contemporaneous"]);
+    append("MES-01", "Identity check passed", {
+      oldValue: item.name, newValue: item.name + " · " + scanned.lot,
+      link: scan.id, protocol: "MES", outcome: "pass",
+    }, ["Accurate", "Consistent"]);
+    const failed = append("MES-01", "Expiry check failed", {
+      oldValue: "Expiry after " + serverDay,
+      newValue: scanned.lot + " expired " + scanned.expiry,
+      reason: "MATERIAL_EXPIRED", link: scan.id, protocol: "MES", outcome: "fail",
+    }, ["Original", "Accurate"]);
+    run.issues.push(freezeTree({
+      kind: "expired", expected: "Expiry after " + serverDay,
+      observed: scanned.lot + " expired " + scanned.expiry, entryId: failed.id, image,
+    }));
+    run.exceptions.push({
+      id: failed.id, time: failed.local, step: "Trip 3 · " + item.name,
+      severity: "High", status: "Open", signer: "",
+      detail: scanned.lot + " expired " + scanned.expiry,
+    });
+    append("MES-01", "Robot hold", {
+      newValue: robot + " stopped at rack slot " + scanned.slot + " · human intervention required",
+      reason: "MATERIAL_EXPIRED", link: failed.id, protocol: "MQTT",
+    }, ["Complete", "Contemporaneous"]);
+    run.pending = freezeTree({
+      type: "expired", role: "reviewer", meaning: "Exception reviewed by", reasons: [...expiryReasons],
+    });
+    run.status = "signature";
+    run.exceptionCount += 1;
+    run.summary = "Human intervention required. " + scanned.lot + " expired on " + scanned.expiry + ", before " + serverDay + ".";
   }
 
   function pick(index) {
@@ -316,19 +335,20 @@
     run.summary = "Trip " + run.trips + " of 3 is complete. " + item.name + " is at the prep room.";
   }
 
-  function putBack() {
-    const item = material(1);
-    run.beat = "return-newer";
+  function quarantine() {
+    const item = material(2);
+    const scanned = item.expired;
+    run.beat = "quarantine";
     run.stage = "robot";
-    setPose(pose("rack", item.newer.slot, "placed", "shelf", item.newer.lot, [], {
-      subjectSlot: item.newer.slot, highlight: "rack",
+    setPose(pose("quarantine", scanned.slot, "placed", "shelf", scanned.lot, ["expired"], {
+      subjectSlot: scanned.slot, expiredSlot: scanned.slot, expiredKind: "record", highlight: "corridor",
     }));
-    append(robot, "Newer lot returned", {
-      oldValue: item.newer.lot + " held by " + robot,
-      newValue: item.newer.lot + " back on rack slot " + item.newer.slot,
-      protocol: "OPC UA",
+    append(robot, "Expired container quarantined", {
+      oldValue: scanned.lot + " held at rack slot " + scanned.slot,
+      newValue: scanned.lot + " moved to the reject bay",
+      reason: "MATERIAL_EXPIRED", protocol: "OPC UA",
     }, ["Original", "Attributable"]);
-    run.summary = "The newer lot is back on the rack. Drive to the FEFO lot " + item.lot + ".";
+    run.summary = "The expired kit is in quarantine. " + robot + " will pick replacement " + item.lot + ".";
   }
 
   function reconcile() {
@@ -361,15 +381,16 @@
       newValue: passed + " automated checks passed · " + run.issues.length + " exception reviewed and signed",
       protocol: "MES",
     }, ["Available", "Enduring", "Legible"]);
-    run.summary = "Batch B-001 is ready to start. " + passed + " automated checks passed and the FEFO exception was signed.";
+    run.summary = "Batch B-001 is ready to start. " + passed + " automated checks passed and 1 exception was signed.";
   }
 
   const script = [
     propose, releaseOrder, receiveOrder, preflight,
-    () => approach(0), () => scan(0, false), () => pick(0), () => drive(0), () => deliver(0), () => home(0),
-    () => approach(1, true), () => scan(1, true),
-    putBack, () => approach(1, false), () => scan(1, false), () => pick(1), () => drive(1), () => deliver(1), () => home(1),
-    () => approach(2), () => scan(2, false), () => pick(2), () => drive(2), () => deliver(2), () => home(2),
+    () => approach(0), () => scan(0), () => pick(0), () => drive(0), () => deliver(0), () => home(0),
+    () => approach(1), () => scan(1), () => pick(1), () => drive(1), () => deliver(1), () => home(1),
+    () => approach(2, material(2).expired), scanExpired,
+    quarantine,
+    () => approach(2), () => scan(2), () => pick(2), () => drive(2), () => deliver(2), () => home(2),
     reconcile, summarise,
   ];
 
@@ -383,85 +404,27 @@
 
   function sign(input = {}) {
     if (run.status !== "signature" || !run.pending) return fail("There is no signature request.");
-    const {userId, password, reason, meaning} = input;
+    const {userId, password, reason, meaning, text} = input;
+    const note = typeof text === "string" ? text.trim() : "";
     if (userId !== reviewer) return fail("Use the demo reviewer id already filled in.");
     if (typeof password !== "string" || !password.length) return fail("The demo password is already filled in.");
     if (!run.pending.reasons.includes(reason) || meaning !== run.pending.meaning) return fail("Choose a listed reason and confirm the signature meaning.");
+    if (reason === "OTHER" && !note) return fail("Describe the other reason before signing.");
     const pending = run.pending;
     const evidence = run.issues.at(-1);
     append(userId, "Exception signed", {
       oldValue: evidence ? evidence.observed : pending.type,
-      newValue: pending.type === "fefo" ? "Return the newer lot and pick the FEFO lot" : "Exception reviewed · batch remains ready to start",
+      newValue: "Quarantine the expired container and stage the replacement lot" + (note ? " · " + note : ""),
       reason, meaning, link: evidence ? evidence.entryId : "",
     }, ["Attributable", "Enduring", "Original"]);
+    const open = run.exceptions.find(row => row.status === "Open");
+    if (open) {
+      open.status = "Signed and closed";
+      open.signer = userId;
+    }
     run.pending = null;
-    if (pending.type !== "fefo") {
-      run.status = "ready";
-      run.usedFaults.push(pending.type === "expired" ? "expired-material" : pending.type === "stuck" ? "robot-stuck" : "clock-drift");
-      setPose(pose("dock", 1, "idle", "shelf", "", [], {highlight: "booth"}));
-      run.summary = "The extra exception is signed. Batch B-001 stays ready to start.";
-    } else {
-      run.status = "active";
-      run.summary = "Review signed. The robot will return the newer lot and pick the FEFO lot.";
-    }
-    return change();
-  }
-
-  function availableFaults() {
-    if (run.status !== "ready" || run.pending) return [];
-    return ["expired-material", "robot-stuck", "clock-drift"].filter(name => !run.usedFaults.includes(name));
-  }
-
-  function holdFor(type) {
-    run.pending = freezeTree({
-      type, role: "reviewer", meaning: "Exception reviewed by", reasons: [...reasons[type]],
-    });
-    run.status = "signature";
-    run.exceptionCount += 1;
-  }
-
-  function injectFault(name) {
-    if (!availableFaults().includes(name)) return fail("This exception can be tried after the batch is ready to start.");
-    if (name === "expired-material") {
-      setPose(pose("rack", 3, "scan", "shelf", "LOT-E1379", ["expired"], {
-        subjectSlot: 3, expiredSlot: 3, expiredKind: "record", highlight: "rack", tone: "sign",
-      }));
-      const scan = append(robot, "Label scanned", {
-        newValue: "LOT-E1379 · extra container · expiry 2026-11-30",
-        protocol: "OPC UA",
-      }, ["Original"]);
-      const failed = append("MES-01", "Expiry check failed", {
-        oldValue: "In-date material", newValue: "LOT-E1379 expired 2026-11-30",
-        reason: "MATERIAL_EXPIRED", link: scan.id, protocol: "MES", outcome: "fail",
-      }, ["Accurate", "Original"]);
-      run.issues.push(freezeTree({kind: "expired-material", expected: "In-date lot", observed: "LOT-E1379 expired", entryId: failed.id}));
-      append("MES-01", "Robot hold", {newValue: robot + " holding expired container", link: failed.id, protocol: "MQTT"}, ["Complete"]);
-      holdFor("expired");
-      run.summary = "An extra container scanned as expired. Review it without changing the staged FEFO lots.";
-    } else if (name === "robot-stuck") {
-      setPose(pose("corridor", 1, "stuck", "shelf", "", ["stuck"], {highlight: "corridor", tone: "sign"}));
-      const halt = append(robot, "Robot halted", {
-        oldValue: "Moving", newValue: "Stationary in corridor",
-        reason: "ROBOT_STUCK", protocol: "MQTT",
-      }, ["Original", "Contemporaneous"]);
-      run.issues.push(freezeTree({kind: "robot-stuck", expected: "Return to dock", observed: "Stopped in the corridor", entryId: halt.id}));
-      holdFor("stuck");
-      run.summary = robot + " stopped in the corridor on a confirmation lap. The staged materials stay at the prep room.";
-    } else {
-      setPose(pose("dock", 1, "idle", "shelf", "", ["clock"], {highlight: "rack", tone: "sign"}));
-      const sample = append(robot, "Robot clock reported", {
-        newValue: utc(timeAt(run.audit.length) + 7 * 60 * 1000),
-        protocol: "MQTT",
-      }, ["Original", "Attributable"]);
-      const skew = append("MES-01", "Clock skew detected", {
-        oldValue: "Server time " + sample.utc,
-        newValue: "Robot clock " + sample.newValue + " (+420 s)",
-        reason: "CLOCK_DRIFT", link: sample.id, protocol: "MES", outcome: "fail",
-      }, ["Accurate", "Contemporaneous"]);
-      run.issues.push(freezeTree({kind: "clock-drift", expected: sample.utc, observed: sample.newValue, entryId: skew.id}));
-      holdFor("clock");
-      run.summary = "The robot clock is seven minutes ahead. Server time stays authoritative until you sign the review.";
-    }
+    run.status = "active";
+    run.summary = "Review signed by " + userId + ". The robot will quarantine the expired kit and pick a valid lot.";
     return change();
   }
 
@@ -472,8 +435,8 @@
       pickList: [...run.pickList],
       staged: [...run.staged],
       issues: [...run.issues],
+      exceptions: run.exceptions.map(row => ({...row})),
       usedFaults: [...run.usedFaults],
-      availableFaults: availableFaults(),
       materials: materials.map(item => ({...item})),
       scriptLength: script.length,
     });
@@ -496,5 +459,5 @@
     return window.cleanroomView?.snapshot() || {view: "2d", ready: false};
   }
 
-  window.demo = Object.freeze({state, next, sign, injectFault, auditCsv, reset, scene3d});
+  window.demo = Object.freeze({state, next, sign, auditCsv, reset, scene3d});
 })();

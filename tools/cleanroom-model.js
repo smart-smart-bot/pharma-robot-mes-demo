@@ -556,7 +556,7 @@ export function buildCleanroom() {
     slot: {
       1: labelTexture({lot: "LOT-M1044", title: "FEFO", titleColor: "#e7fff6", band: "#0e6e62"}),
       2: labelTexture({lot: "LOT-B2208", title: "FEFO", titleColor: "#e7fff6", band: "#0e6e62"}),
-      3: labelTexture({lot: "LOT-B2411", title: "NEWER LOT", titleColor: "#fff8ea", band: "#8a6a12"}),
+      3: labelTexture({lot: "LOT-K1099", title: "EXPIRED", titleColor: "#fff1ef", band: "#a32018"}),
       4: labelTexture({lot: "LOT-K3302", title: "FEFO", titleColor: "#e7fff6", band: "#0e6e62"}),
     },
     expiredA: labelTexture({lot: "LOT-A1234", title: "EXPIRED", titleColor: "#fff6e8", band: "#a15b00"}),

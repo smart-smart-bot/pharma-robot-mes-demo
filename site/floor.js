@@ -5,6 +5,7 @@
     dock: {x: 118, y: 286},
     corridor: {x: 300, y: 286},
     airlock: {x: 486, y: 168},
+    quarantine: {x: 400, y: 300},
   };
   const slotX = {1: 118, 2: 176, 3: 78, 4: 210};
 
