@@ -12,8 +12,8 @@ export function mountFloorViewer() {
   const status = document.getElementById("robot-cam-status");
   const small = matchMedia("(max-width: 899px)");
   const lowPower = navigator.hardwareConcurrency > 0 && navigator.hardwareConcurrency <= 4;
-  const cameras = [["cam-orbit", "orbit"], ["cam-follow", "follow"], ["cam-shoulder", "shoulder"]];
-  let createRoom, room, wantsRoom = false, inViewport = true, cameraMode = "orbit";
+  const cameras = [["cam-orbit", "orbit"], ["cam-follow", "follow"], ["cam-shoulder", "shoulder"], ["cam-eye", "eye"]];
+  let createRoom, room, wantsRoom = false, inViewport = true, cameraMode = "orbit", pinnedActivity = "";
 
   function sceneState() {
     const data = plant.dataset;
@@ -26,7 +26,10 @@ export function mountFloorViewer() {
       highlight: data.highlight || "",
       tone: data.tone || "verify",
       fast: data.fast === "1",
-      lot: data.lot || "LOT-A1234",
+      lot: data.lot || "",
+      locationId: data.locationId || "",
+      stagedCount: Number(data.stagedCount) || 0,
+      bayFull: data.bayFull === "1",
       expiredKind: data.expiredKind || "",
       subjectSlot: Number(data.subjectSlot) || 1,
       wrongSlot: Number(data.wrongSlot) || 0,
@@ -63,12 +66,28 @@ export function mountFloorViewer() {
     release();
   }
 
+  function activityOf(phase) {
+    if (phase === "drive" || phase === "approach") return "travel";
+    if (phase === "scan" || phase === "scanLocation" || phase === "rescan" || phase === "pick" || phase === "place") return "work";
+    return "idle";
+  }
+
+  function autoCamera(next) {
+    const playing = document.getElementById("auto-play")?.getAttribute("aria-pressed") === "true";
+    if (!playing) return;
+    const activity = activityOf(next.phase);
+    if (pinnedActivity === activity) return;
+    const mode = activity === "travel" ? "follow" : activity === "work" ? "shoulder" : "orbit";
+    if (cameraMode !== mode) selectCamera(mode, true);
+  }
+
   function draw() {
     if (!wantsRoom || !createRoom || !inViewport || !plant.clientWidth || document.hidden) {
       room?.setRunning(false);
       return;
     }
     try {
+      autoCamera(sceneState());
       if (!room) {
         const light = small.matches || lowPower;
         const context = canvas.getContext("webgl2", {
@@ -92,7 +111,8 @@ export function mountFloorViewer() {
     }
   }
 
-  function selectCamera(next) {
+  function selectCamera(next, automatic) {
+    if (!automatic) pinnedActivity = activityOf(sceneState().phase);
     cameraMode = next;
     for (const [id, mode] of cameras) {
       document.getElementById(id)?.setAttribute("aria-pressed", String(mode === next));
@@ -143,7 +163,11 @@ export function mountFloorViewer() {
       view: canvas.hidden ? "2d" : "3d",
       ready: !canvas.hidden && Boolean(room),
       robotPose: room?.robotPose() || null,
+      motionSettled: room ? room.motionSettled() : true,
     }),
+    motionSettled: () => (room ? room.motionSettled() : true),
+    camDebug: () => (room ? room.camDebug() : null),
+    motionDebug: () => (room ? room.motionDebug() : null),
   };
   controls.hidden = false;
   const requested = new URLSearchParams(location.search).get("view");

@@ -6,33 +6,44 @@ import {
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { LAYOUT, buildCleanroom, zoneColor } from "./cleanroom-model.js";
 
-const ARM = {
-  idle: {j1: -0.85, j2: -0.4, j3: 1.35, j4: -0.62, j5: 0.35, j6: 0, grip: 0},
-  approach: {j1: 0.05, j2: 0.55, j3: -1.05, j4: 0.45, j5: 0, j6: 0, grip: 0},
-  scan: {j1: 0, j2: 0.85, j3: -1.25, j4: 0.42, j5: 0, j6: 0, grip: 0},
-  carry: {j1: 0.35, j2: -0.7, j3: 1.65, j4: -0.7, j5: 0, j6: 0, grip: 1},
-  drive: {j1: 0, j2: -1.15, j3: 2.05, j4: -0.75, j5: 0, j6: 0, grip: 1},
-  place: {j1: 0, j2: 0.7, j3: -1.05, j4: 0.38, j5: 0, j6: 0, grip: 1},
-  placed: {j1: 0.1, j2: -0.4, j3: 1.1, j4: -0.45, j5: 0, j6: 0, grip: 0},
-  stuck: {j1: 0, j2: -1.05, j3: 1.9, j4: -0.7, j5: 0, j6: 0, grip: 1},
+const DEG = Math.PI / 180;
+const MOTION = {
+  cruise: 0.8,
+  creep: 0.35,
+  align: 0.25,
+  creepDist: 0.6,
+  alignDist: 0.22,
+  accel: 0.4,
+  turnRate: 40 * DEG,
+  turnAccel: 70 * DEG,
+  jointRate: 55 * DEG,
+  jointAccel: 90 * DEG,
+  pitch: 1.6 * DEG,
+  backup: 0.3,
+  backupSpeed: 0.25,
+  wheelR: 0.105,
+  track: 0.32,
 };
+const L1 = 0.44;
+const L2_CAM = 0.56;
+const L2_FINGER = 0.68;
+const SHOULDER = {x: 0, y: 0.68, z: 0.02};
+const EXTEND = [["j1"], ["j2"], ["j3"], ["j4", "j5", "j6"]];
+const RETRACT = [["j6", "j5", "j4"], ["j3"], ["j2"], ["j1"]];
+const JOINT_AXIS = {j1: "y", j2: "x", j3: "x", j4: "x", j5: "y", j6: "z"};
 
 const LOOK = new Vector3(0.45, 1.02, -0.72);
 const HOME = {theta: 0.58, phi: 1.25, radius: 8.1};
 
-function damp(current, target, dt, speed, snap) {
-  if (snap) return target;
-  const next = current + (target - current) * (1 - Math.exp(-dt * speed));
-  return Math.abs(target - next) < 0.001 ? target : next;
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, value));
 }
 
-function dampAngle(current, target, dt, speed, snap) {
-  if (snap) return target;
-  let delta = target - current;
-  while (delta > Math.PI) delta -= Math.PI * 2;
-  while (delta < -Math.PI) delta += Math.PI * 2;
-  if (Math.abs(delta) < 0.001) return target;
-  return current + delta * (1 - Math.exp(-dt * speed));
+function wrapPi(delta) {
+  let value = delta;
+  while (value > Math.PI) value -= Math.PI * 2;
+  while (value < -Math.PI) value += Math.PI * 2;
+  return value;
 }
 
 function normalize(stateOrStop, slot) {
@@ -46,7 +57,10 @@ function normalize(stateOrStop, slot) {
       highlight: stateOrStop.highlight || "",
       tone: stateOrStop.tone || "verify",
       fast: Boolean(stateOrStop.fast),
-      lot: stateOrStop.lot || "LOT-A1234",
+      lot: stateOrStop.lot || "",
+      locationId: stateOrStop.locationId || "",
+      stagedCount: Number(stateOrStop.stagedCount) || 0,
+      bayFull: Boolean(stateOrStop.bayFull),
       expiredKind: stateOrStop.expiredKind || "",
       subjectSlot: Number(stateOrStop.subjectSlot) || 1,
       wrongSlot: Number(stateOrStop.wrongSlot) || 0,
@@ -54,19 +68,24 @@ function normalize(stateOrStop, slot) {
     };
   }
   return {
-    stop: stateOrStop || "rack", slot: Number(slot) || 1, phase: "idle", payload: "shelf",
-    faults: [], highlight: "", tone: "verify", fast: false, lot: "LOT-A1234", expiredKind: "",
+    stop: stateOrStop || "dock", slot: Number(slot) || 1, phase: "idle", payload: "shelf",
+    faults: [], highlight: "", tone: "verify", fast: false, lot: "", locationId: "",
+    stagedCount: 0, bayFull: false, expiredKind: "",
     subjectSlot: Number(slot) || 1, wrongSlot: 0, expiredSlot: 0,
   };
 }
 
 function baseTarget(state) {
-  if (state.stop === "dock") return {x: -1.25, z: 1.58, yaw: 0};
-  if (state.stop === "quarantine") return {x: 1.2, z: 1.62, yaw: Math.PI / 2};
-  if (state.stop === "airlock") return LAYOUT.airlock;
-  if (state.stop === "corridor") return LAYOUT.corridor;
-  const x = LAYOUT.slotX[state.slot] || LAYOUT.slotX[1];
-  return {x, z: LAYOUT.rackZ, yaw: LAYOUT.rackYaw};
+  if (state.stop === "dock") return {...LAYOUT.dock};
+  if (state.stop === "quarantine") return {...LAYOUT.quarantine};
+  if (state.stop === "airlock") return {...LAYOUT.airlock};
+  if (state.stop === "corridor") return {...LAYOUT.corridor};
+  const slot = state.slot || 1;
+  return {
+    x: LAYOUT.slotX[slot] || LAYOUT.slotX[1],
+    z: LAYOUT.rackStopZ[slot] || LAYOUT.rackStopZ[1],
+    yaw: LAYOUT.rackYaw,
+  };
 }
 
 function panelLayout(width, height) {
@@ -180,43 +199,450 @@ export function createRoom(canvas, context, light) {
     return state.fast || reducedQuery.matches;
   }
 
-  function poseOf(next) {
-    return baseTarget(next);
+  let holding = false;
+  let grip = 0;
+  let flashUntil = 0;
+  const jointVel = {j1: 0, j2: 0, j3: 0, j4: 0, j5: 0, j6: 0};
+  const base = {mode: "hold", path: [], lin: 0, yawRate: 0, reverseLeft: 0, faceYaw: 0, lastSigned: 0, hot: false};
+  let job = {key: "", steps: [], index: 0, done: true};
+  let armPlay = null;
+
+  function sceneKey(next) {
+    return [next.stop, next.slot, next.phase, next.lot, next.locationId].join("|");
   }
 
-  function armOf(next) {
-    return ARM[next.phase] || ARM.idle;
+  function travelPose() {
+    return {j1: 0, j2: -1.05, j3: 1.9, j4: -0.7, j5: 0, j6: 0, grip: holding ? 1 : 0};
   }
 
-  function applyMotion(dt, snap) {
-    const pose = poseOf(state);
-    const arm = armOf(state);
+  function rescanPose() {
+    return {j1: 0.35, j2: -0.2, j3: 1.05, j4: 0.45, j5: -0.35, j6: 0, grip: 1};
+  }
+
+  function routeBetween(from, dest) {
+    const spine = LAYOUT.corridorZ;
+    const onSpine = point => Math.abs(point.z - spine) < 0.3;
+    const points = [];
+    const push = point => {
+      const last = points.length ? points[points.length - 1] : from;
+      if (Math.hypot(point.x - last.x, point.z - last.z) > 0.05) points.push(point);
+    };
+    if (!onSpine(from)) push({x: from.x, z: spine});
+    if (!onSpine(dest)) {
+      push({x: dest.x, z: spine});
+      push({x: dest.x, z: dest.z});
+    } else push({x: dest.x, z: dest.z});
+    return points;
+  }
+
+  function solveArm(target, reach) {
+    const dx = target.x - SHOULDER.x;
+    const dy = target.y - SHOULDER.y;
+    const dz = target.z - SHOULDER.z;
+    const j1 = Math.atan2(dx, dz);
+    const horizontal = Math.hypot(dx, dz);
+    let best = null;
+    for (let j2 = -2.2; j2 <= 1.6; j2 += 0.04) {
+      for (let j3 = -2.6; j3 <= 2.2; j3 += 0.04) {
+        const y = -L1 * Math.sin(j2) - reach * Math.sin(j2 + j3);
+        const z = L1 * Math.cos(j2) + reach * Math.cos(j2 + j3);
+        const pos = (y - dy) ** 2 + (z - horizontal) ** 2;
+        const psi = j2 + j3;
+        const want = Math.hypot(horizontal, dy) || 1;
+        const align = Math.cos(psi) * (horizontal / want) + (-Math.sin(psi)) * (dy / want);
+        const score = pos + (1 - align) * 0.05;
+        if (!best || score < best.score) best = {j2, j3, score};
+      }
+    }
+    let j2 = best.j2;
+    let j3 = best.j3;
+    for (let n = 0; n < 2; n++) {
+      let refined = best;
+      for (let a = j2 - 0.06; a <= j2 + 0.06; a += 0.015) {
+        for (let b = j3 - 0.06; b <= j3 + 0.06; b += 0.015) {
+          const y = -L1 * Math.sin(a) - reach * Math.sin(a + b);
+          const z = L1 * Math.cos(a) + reach * Math.cos(a + b);
+          const pos = (y - dy) ** 2 + (z - horizontal) ** 2;
+          const psi = a + b;
+          const want = Math.hypot(horizontal, dy) || 1;
+          const align = Math.cos(psi) * (horizontal / want) + (-Math.sin(psi)) * (dy / want);
+          const score = pos + (1 - align) * 0.05;
+          if (score < refined.score) refined = {j2: a, j3: b, score};
+        }
+      }
+      j2 = refined.j2;
+      j3 = refined.j3;
+      best = refined;
+    }
+    return {j1, j2, j3, j4: 0, j5: 0, j6: 0, grip: holding ? 1 : 0};
+  }
+
+  function workAnchor() {
+    handles.robot.updateWorldMatrix(true, true);
+    if (state.phase === "scanLocation") {
+      const plate = handles.plates[state.locationId] || handles.plates["STG-PT-01"];
+      return plate.getWorldPosition(new Vector3());
+    }
+    if (state.phase === "place" || state.phase === "rescan") {
+      if (holding) return handles.carried.userData.label.getWorldPosition(new Vector3());
+      if (state.stop === "quarantine") return handles.plates["QTN-01"].getWorldPosition(new Vector3());
+      return handles.plates["STG-PT-01"].getWorldPosition(new Vector3());
+    }
+    return handles.labelAnchor(state.subjectSlot || state.slot || 1);
+  }
+
+  function computeReach(standoff, reach, place) {
+    const anchor = place
+      ? (state.stop === "quarantine"
+        ? new Vector3(LAYOUT.bayDrop.x, LAYOUT.bayDrop.y, LAYOUT.bayDrop.z)
+        : new Vector3(LAYOUT.hatch.x, 0.92, -0.28))
+      : workAnchor();
+    const local = handles.robot.worldToLocal(anchor.clone());
+    let spot = local;
+    if (!place) {
+      const dir = new Vector3(local.x, 0, local.z);
+      if (dir.lengthSq() < 1e-6) dir.set(0, 0, 1);
+      dir.normalize();
+      spot = new Vector3(local.x - dir.x * standoff, local.y, local.z - dir.z * standoff);
+    }
+    const pose = solveArm(spot, reach);
+    pose.grip = place || holding ? 1 : 0;
+    return pose;
+  }
+
+  function applyPose(pose) {
+    const arm = handles.arm;
+    arm.j1.rotation.y = pose.j1 || 0;
+    arm.j2.rotation.x = pose.j2 || 0;
+    arm.j3.rotation.x = pose.j3 || 0;
+    arm.j4.rotation.x = pose.j4 || 0;
+    arm.j5.rotation.y = pose.j5 || 0;
+    arm.j6.rotation.z = pose.j6 || 0;
+    for (const name of Object.keys(jointVel)) jointVel[name] = 0;
+    grip = pose.grip || 0;
+  }
+
+  function stepJoint(name, target, dt) {
+    const axis = JOINT_AXIS[name];
+    const joint = handles.arm[name];
+    const current = joint.rotation[axis];
+    const err = name === "j1" || name === "j5" ? wrapPi(target - current) : target - current;
+    if (Math.abs(err) < 0.01 && Math.abs(jointVel[name]) < 0.04) {
+      joint.rotation[axis] = target;
+      jointVel[name] = 0;
+      return true;
+    }
+    const dist = Math.abs(err);
+    const dir = Math.sign(err) || 1;
+    const stop = (jointVel[name] ** 2) / (2 * MOTION.jointAccel);
+    let desired = dir * MOTION.jointRate;
+    if (dist <= stop) desired = 0;
+    desired = dir * Math.min(Math.abs(desired), Math.sqrt(2 * MOTION.jointAccel * dist));
+    jointVel[name] += clamp(desired - jointVel[name], -MOTION.jointAccel * dt, MOTION.jointAccel * dt);
+    const next = current + jointVel[name] * dt;
+    if ((target - current) * (target - next) <= 0 && name !== "j1" && name !== "j5") {
+      joint.rotation[axis] = target;
+      jointVel[name] = 0;
+      return true;
+    }
+    if (name === "j1" || name === "j5") {
+      if (Math.abs(err) <= Math.abs(jointVel[name] * dt)) {
+        joint.rotation[axis] = target;
+        jointVel[name] = 0;
+        return true;
+      }
+    }
+    joint.rotation[axis] = next;
+    return false;
+  }
+
+  function playArm(pose, groups, dt) {
+    if (!armPlay || armPlay.pose !== pose) armPlay = {pose, groups, index: 0};
+    const group = groups[armPlay.index];
+    let done = true;
+    for (const name of group) if (!stepJoint(name, pose[name] || 0, dt)) done = false;
+    if (!done) return false;
+    armPlay.index += 1;
+    if (armPlay.index >= groups.length) {
+      armPlay = null;
+      return true;
+    }
+    return false;
+  }
+
+  function turnToward(yaw, dt) {
+    const err = wrapPi(yaw - handles.robot.rotation.y);
+    if (Math.abs(err) < 0.02 && Math.abs(base.yawRate) < 0.05) {
+      handles.robot.rotation.y = yaw;
+      base.yawRate = 0;
+      return true;
+    }
+    const dist = Math.abs(err);
+    const dir = Math.sign(err) || 1;
+    const stop = (base.yawRate ** 2) / (2 * MOTION.turnAccel);
+    let desired = dir * MOTION.turnRate;
+    if (dist <= stop) desired = 0;
+    desired = dir * Math.min(Math.abs(desired), Math.sqrt(Math.max(0, 2 * MOTION.turnAccel * dist)));
+    base.yawRate += clamp(desired - base.yawRate, -MOTION.turnAccel * dt, MOTION.turnAccel * dt);
+    if (Math.abs(err) <= Math.abs(base.yawRate * dt)) {
+      handles.robot.rotation.y = yaw;
+      base.yawRate = 0;
+      return true;
+    }
+    handles.robot.rotation.y += base.yawRate * dt;
+    return false;
+  }
+
+  function spinWheels(moved, yawDelta) {
+    for (const wheel of handles.wheels) {
+      const side = wheel.position.x >= 0 ? 1 : -1;
+      const arc = moved - side * yawDelta * MOTION.track;
+      wheel.rotation.x -= arc / MOTION.wheelR;
+    }
+  }
+
+  function updateBase(dt) {
     const robot = handles.robot;
-    const speed = 3.4;
-    const before = robot.position.clone();
-    robot.position.x = damp(robot.position.x, pose.x, dt, speed, snap);
-    robot.position.z = damp(robot.position.z, pose.z, dt, speed, snap);
-    robot.rotation.y = dampAngle(robot.rotation.y, pose.yaw, dt, 4.2, snap);
-    const travel = before.distanceTo(robot.position);
-    for (const wheel of handles.wheels) wheel.rotation.x -= travel / 0.105;
-    const joints = handles.arm;
-    joints.j1.rotation.y = dampAngle(joints.j1.rotation.y, arm.j1, dt, 5, snap);
-    joints.j2.rotation.x = dampAngle(joints.j2.rotation.x, arm.j2, dt, 5, snap);
-    joints.j3.rotation.x = dampAngle(joints.j3.rotation.x, arm.j3, dt, 5, snap);
-    joints.j4.rotation.x = dampAngle(joints.j4.rotation.x, arm.j4, dt, 5, snap);
-    joints.j5.rotation.y = dampAngle(joints.j5.rotation.y, arm.j5, dt, 5, snap);
-    joints.j6.rotation.z = dampAngle(joints.j6.rotation.z, arm.j6, dt, 5, snap);
-    const spread = 0.026 + (1 - arm.grip) * 0.026;
-    joints.fingerL.position.x = damp(joints.fingerL.position.x, -spread, dt, 8, snap);
-    joints.fingerR.position.x = damp(joints.fingerR.position.x, spread, dt, 8, snap);
+    const prevYaw = robot.rotation.y;
+    const prevSigned = base.mode === "reverse" ? -base.lin : base.lin;
+    let moved = 0;
+    if (base.mode === "reverse") {
+      base.lin = Math.min(MOTION.backupSpeed, base.lin + MOTION.accel * dt);
+      const use = Math.min(base.reverseLeft, base.lin * dt);
+      robot.position.x -= Math.sin(prevYaw) * use;
+      robot.position.z -= Math.cos(prevYaw) * use;
+      base.reverseLeft -= use;
+      moved = -use;
+      if (base.reverseLeft <= 0.001) {
+        base.reverseLeft = 0;
+        base.lin = 0;
+        base.mode = "hold";
+      }
+    } else if (base.mode === "drive" && base.path.length) {
+      const target = base.path[0];
+      const dx = target.x - robot.position.x;
+      const dz = target.z - robot.position.z;
+      const dist = Math.hypot(dx, dz);
+      const face = dist > 0.03 ? Math.atan2(dx, dz) : prevYaw;
+      const err = wrapPi(face - prevYaw);
+      if (Math.abs(err) > 0.16 && dist > 0.04) {
+        base.lin = Math.max(0, base.lin - MOTION.accel * dt);
+        if (base.lin <= 0.02) {
+          base.lin = 0;
+          turnToward(face, dt);
+        }
+      } else {
+        base.yawRate = 0;
+        const finalSeg = base.path.length === 1;
+        const cap = finalSeg && dist < MOTION.alignDist ? MOTION.align
+          : finalSeg && dist < MOTION.creepDist ? MOTION.creep
+          : MOTION.cruise;
+        const stopDist = (base.lin * base.lin) / (2 * MOTION.accel);
+        const desired = dist <= stopDist + 0.005 ? 0 : cap;
+        base.lin += clamp(desired - base.lin, -MOTION.accel * dt, MOTION.accel * dt);
+        base.lin = Math.min(base.lin, Math.sqrt(Math.max(0, 2 * MOTION.accel * dist)));
+        const step = Math.min(dist, base.lin * dt);
+        const corrected = prevYaw + clamp(err, -dt * 0.9, dt * 0.9);
+        robot.rotation.y = corrected;
+        robot.position.x += Math.sin(corrected) * step;
+        robot.position.z += Math.cos(corrected) * step;
+        moved = step;
+        const left = Math.hypot(target.x - robot.position.x, target.z - robot.position.z);
+        if (left < 0.03) {
+          robot.position.x = target.x;
+          robot.position.z = target.z;
+          base.path.shift();
+          if (!base.path.length) {
+            base.lin = 0;
+            base.mode = "hold";
+          }
+        }
+      }
+    } else if (base.mode === "face") {
+      base.lin = 0;
+      if (turnToward(base.faceYaw, dt)) base.mode = "hold";
+    } else {
+      base.lin = 0;
+      base.yawRate = 0;
+      base.mode = "hold";
+    }
+    const yawDelta = wrapPi(robot.rotation.y - prevYaw);
+    spinWheels(moved, yawDelta);
+    const signed = base.mode === "reverse" ? -base.lin : (moved < 0 ? -base.lin : base.lin);
+    const accelF = (signed - prevSigned) / Math.max(dt, 0.001);
+    const pitchTarget = Math.abs(signed) < 0.03 && Math.abs(accelF) < 0.05 ? 0
+      : clamp(-accelF / MOTION.accel, -1, 1) * MOTION.pitch;
+    const blend = 1 - Math.exp(-dt * 6);
+    robot.rotation.x += (pitchTarget - robot.rotation.x) * blend;
+    const moving = Math.abs(moved) > 0.0004 || Math.abs(yawDelta) > 0.004;
+    if (moving && !base.hot) flashUntil = performance.now() + 900;
+    base.hot = moving || base.mode !== "hold";
+    if (moving || base.mode === "drive") handles.lidarSpin.rotation.y += dt * 8;
+  }
+
+  function planSteps() {
+    const dest = baseTarget(state);
+    const dist = Math.hypot(handles.robot.position.x - dest.x, handles.robot.position.z - dest.z);
+    const steps = [];
+    if (dist > 0.06) {
+      steps.push({type: "tuck"});
+      steps.push({type: "drive", dest});
+    }
+    if (state.phase === "scan" || state.phase === "scanLocation") steps.push({type: "reach", standoff: 0.52, reach: L2_CAM});
+    else if (state.phase === "rescan") steps.push({type: "pose", pose: rescanPose()});
+    else if (state.phase === "pick") {
+      steps.push({type: "reach", standoff: 0.36, reach: L2_CAM});
+      steps.push({type: "grip", closed: true});
+      steps.push({type: "pause", seconds: 0.5});
+      steps.push({type: "lift"});
+      steps.push({type: "tuck"});
+    } else if (state.phase === "place") {
+      steps.push({type: "reach", place: true, reach: L2_FINGER});
+      steps.push({type: "grip", closed: false});
+      steps.push({type: "pause", seconds: 0.35});
+      steps.push({type: "tuck"});
+      steps.push({type: "reverse"});
+    } else if (!steps.length) steps.push({type: "tuck"});
+    if (state.phase === "idle" && state.stop === "dock") steps.push({type: "face", yaw: LAYOUT.dock.yaw});
+    return steps;
+  }
+
+  function startStep(step) {
+    if (step.type === "drive") {
+      base.path = routeBetween(
+        {x: handles.robot.position.x, z: handles.robot.position.z},
+        step.dest,
+      );
+      base.mode = base.path.length ? "drive" : "hold";
+      base.lin = 0;
+      base.yawRate = 0;
+    } else if (step.type === "reverse") {
+      base.mode = "reverse";
+      base.reverseLeft = MOTION.backup;
+      base.lin = 0;
+    } else if (step.type === "face") {
+      base.mode = "face";
+      base.faceYaw = step.yaw;
+      base.yawRate = 0;
+      base.lin = 0;
+    } else if (step.type === "pause") step.left = step.seconds;
+    else if (step.type === "lift") {
+      step.baseJ2 = handles.arm.j2.rotation.x;
+      step.t = 0;
+    } else if (step.type === "tuck") step.pose = travelPose();
+    else if (step.type === "reach") step.pose = computeReach(step.standoff || 0.33, step.reach || L2_CAM, Boolean(step.place));
+    armPlay = null;
+    step.started = true;
+  }
+
+  function stepDone(step, dt) {
+    if (!step.started) startStep(step);
+    if (step.type === "tuck" || step.type === "pose") return playArm(step.pose, step.type === "tuck" ? RETRACT : EXTEND, dt);
+    if (step.type === "reach") return playArm(step.pose, EXTEND, dt);
+    if (step.type === "grip") {
+      const target = step.closed ? 1 : 0;
+      const rate = dt / 0.45;
+      if (grip < target) grip = Math.min(target, grip + rate);
+      else grip = Math.max(target, grip - rate);
+      if (step.closed && grip > 0.62) holding = true;
+      if (!step.closed && grip < 0.35) holding = false;
+      return Math.abs(grip - target) < 0.03;
+    }
+    if (step.type === "pause") {
+      step.left -= dt;
+      return step.left <= 0;
+    }
+    if (step.type === "lift") {
+      step.t += dt / 0.55;
+      const eased = Math.min(1, step.t);
+      const shaped = eased * eased * (3 - 2 * eased);
+      handles.arm.j2.rotation.x = step.baseJ2 - 0.2 * shaped;
+      return eased >= 1;
+    }
+    if (step.type === "drive" || step.type === "reverse" || step.type === "face") return base.mode === "hold";
+    return true;
+  }
+
+  function beginJob(key) {
+    const steps = planSteps();
+    job = {key, steps, index: 0, done: steps.length === 0};
+    armPlay = null;
+    if (!job.done) startStep(steps[0]);
+  }
+
+  function snapMotion() {
+    const dest = baseTarget(state);
+    const robot = handles.robot;
+    robot.position.x = dest.x;
+    robot.position.z = dest.z;
+    robot.rotation.y = dest.yaw;
+    robot.rotation.x = 0;
+    holding = state.phase === "pick" || state.phase === "drive" || state.phase === "rescan" || state.payload === "gripper";
+    if (state.phase === "place") {
+      robot.position.x -= Math.sin(dest.yaw) * MOTION.backup;
+      robot.position.z -= Math.cos(dest.yaw) * MOTION.backup;
+      holding = false;
+    }
     robot.updateWorldMatrix(true, true);
+    let pose = travelPose();
+    if (state.phase === "scan" || state.phase === "scanLocation") pose = computeReach(0.52, L2_CAM, false);
+    else if (state.phase === "rescan") pose = rescanPose();
+    else if (state.phase === "place") pose = travelPose();
+    applyPose(pose);
+    const spread = 0.016 + (1 - grip) * 0.046;
+    handles.arm.fingerL.position.x = -spread;
+    handles.arm.fingerR.position.x = spread;
+    base.mode = "hold";
+    base.path = [];
+    base.lin = 0;
+    base.yawRate = 0;
+    job = {key: sceneKey(state), steps: [], index: 0, done: true};
+  }
+
+  function updateMotion(dt) {
+    if (instant()) {
+      snapMotion();
+      return;
+    }
+    if (!job.done) {
+      const step = job.steps[job.index];
+      if (stepDone(step, dt)) {
+        job.index += 1;
+        armPlay = null;
+        if (job.index >= job.steps.length) job.done = true;
+        else startStep(job.steps[job.index]);
+      }
+    }
+    updateBase(dt);
+    const spread = 0.016 + (1 - grip) * 0.046;
+    handles.arm.fingerL.position.x = -spread;
+    handles.arm.fingerR.position.x = spread;
+    handles.robot.updateWorldMatrix(true, true);
+  }
+
+  function motionSettled() {
+    return Boolean(job.done) && base.mode === "hold" && Math.abs(base.lin) < 0.02 && Math.abs(base.yawRate) < 0.03;
+  }
+
+  function motionDebug() {
+    const step = job.done ? null : job.steps[job.index];
+    return {
+      settled: motionSettled(),
+      mode: base.mode,
+      path: base.path.length,
+      done: job.done,
+      step: step ? step.type : "done",
+      lin: Number(base.lin.toFixed(3)),
+      x: Number(handles.robot.position.x.toFixed(2)),
+      z: Number(handles.robot.position.z.toFixed(2)),
+    };
   }
 
   function showProps() {
     const subject = state.subjectSlot || 1;
     for (const [key, drum] of Object.entries(handles.drums)) {
       const slot = Number(key);
-      const carryingThis = state.payload !== "shelf" && slot === subject && slot !== state.wrongSlot && slot !== state.expiredSlot;
+      const carryingThis = holding && slot === subject;
       drum.visible = !carryingThis;
       const map = slot === state.wrongSlot ? (handles.maps.newerHold || handles.maps.wrong)
         : (handles.maps.slot && handles.maps.slot[slot]) || handles.maps.good;
@@ -226,8 +652,23 @@ export function createRoom(canvas, context, light) {
         label.material.needsUpdate = true;
       }
     }
-    handles.carried.visible = state.payload === "gripper";
-    handles.hatchDrum.visible = state.payload === "hatch";
+    const lotMap = state.lot === "LOT-K1099" || (state.faults.includes("expired") && !state.bayFull)
+      ? handles.maps.slot[3]
+      : (handles.maps.slot && handles.maps.slot[subject]) || handles.maps.good;
+    const carriedLabel = handles.carried.userData.label;
+    if (carriedLabel.material.map !== lotMap) {
+      carriedLabel.material.map = lotMap;
+      carriedLabel.material.needsUpdate = true;
+    }
+    handles.carried.visible = holding;
+    const showHatch = state.stagedCount > (state.phase === "place" && holding ? 1 : 0);
+    handles.hatchDrum.visible = showHatch;
+    if (showHatch && handles.hatchDrum.userData.label.material.map !== (handles.maps.slot[state.slot] || lotMap)) {
+      const stagedMap = handles.maps.slot[state.slot] || lotMap;
+      handles.hatchDrum.userData.label.material.map = stagedMap;
+      handles.hatchDrum.userData.label.material.needsUpdate = true;
+    }
+    handles.bayDrum.visible = state.bayFull && !(state.phase === "place" && state.stop === "quarantine" && holding);
     handles.boothDrum.visible = state.payload === "booth";
     if (state.wrongSlot && handles.drums[state.wrongSlot]) {
       const drum = handles.drums[state.wrongSlot];
@@ -242,12 +683,23 @@ export function createRoom(canvas, context, light) {
       handles.flag.position.set(drum.position.x + 0.02, drum.position.y + 0.18, drum.position.z);
     } else handles.flag.visible = false;
     const stuck = state.faults.includes("stuck") && state.phase === "stuck";
-    const glow = stuck ? (instant() ? 1 : 0.72 + 0.28 * Math.abs(Math.sin(performance.now() / 160))) : 0;
-    handles.lamp.material.color.setHex(stuck ? 0xff6a12 : 0x2a3338);
-    handles.ring.visible = stuck;
-    handles.glow.visible = stuck;
-    handles.glow.material.opacity = 0.08 + glow * 0.22;
-    strobe.intensity = stuck ? 18 + glow * 16 : 0;
+    const held = state.faults.includes("expired") && (state.phase === "scan" || state.phase === "pick");
+    const working = state.phase === "scan" || state.phase === "scanLocation" || state.phase === "rescan" || state.phase === "pick" || state.phase === "place";
+    const driving = base.mode !== "hold" || Math.abs(base.lin) > 0.02;
+    const flashing = performance.now() < flashUntil && Math.sin(performance.now() / 80) > 0;
+    let lampColor = 0x3aa0ff;
+    if (stuck) lampColor = 0xff6a12;
+    else if (held) lampColor = 0xff2430;
+    else if (working && !driving) lampColor = 0xffb020;
+    else if (driving) lampColor = 0x3ddc6e;
+    handles.lamp.material.color.setHex(flashing ? 0xf4fff8 : lampColor);
+    const glow = stuck ? (instant() ? 1 : 0.72 + 0.28 * Math.abs(Math.sin(performance.now() / 160))) : flashing ? 1 : driving ? 0.35 : 0;
+    handles.ring.visible = stuck || flashing;
+    handles.glow.visible = stuck || flashing || driving;
+    handles.glow.material.color.setHex(lampColor);
+    handles.glow.material.opacity = stuck ? 0.08 + glow * 0.22 : flashing ? 0.45 : 0.12;
+    strobe.color.setHex(lampColor);
+    strobe.intensity = stuck ? 18 + glow * 16 : flashing ? 14 : 0;
     handles.clock.visible = state.faults.includes("clock");
     const tone = zoneColor(state.tone);
     for (const [name, zone] of Object.entries(handles.zones)) {
@@ -258,7 +710,7 @@ export function createRoom(canvas, context, light) {
         if (object.material?.color) object.material.color.copy(tone);
       });
     }
-    const scanning = state.phase === "scan";
+    const scanning = state.phase === "scan" || state.phase === "scanLocation" || state.phase === "rescan";
     handles.beam.visible = scanning;
     handles.beamGlow.visible = scanning;
     if (scanning) {
@@ -284,40 +736,99 @@ export function createRoom(canvas, context, light) {
     }
   }
 
-  function aimPoint() {
-    handles.robot.updateWorldMatrix(true, true);
-    if (state.phase === "drive" || state.phase === "stuck") {
-      const yaw = handles.robot.rotation.y;
-      forward.set(Math.sin(yaw), 0, Math.cos(yaw));
-      return handles.robot.getWorldPosition(new Vector3()).add(new Vector3(0, 0.42, 0)).addScaledVector(forward, 2.1);
-    }
-    if (state.payload === "gripper") return handles.carried.getWorldPosition(new Vector3());
-    if (state.payload === "hatch") return handles.hatchDrum.getWorldPosition(new Vector3());
-    if (state.payload === "booth") return handles.boothDrum.getWorldPosition(new Vector3());
-    return handles.labelAnchor(state.subjectSlot || 1);
+  function wristView() {
+    return state.phase === "scan" || state.phase === "scanLocation" || state.phase === "rescan"
+      || state.phase === "pick" || state.phase === "place";
   }
 
-  function motionSettled() {
-    const pose = poseOf(state);
-    const arm = armOf(state);
-    const robot = handles.robot;
-    if (Math.abs(robot.position.x - pose.x) > 0.004) return false;
-    if (Math.abs(robot.position.z - pose.z) > 0.004) return false;
-    let yawDelta = Math.abs(robot.rotation.y - pose.yaw);
-    if (yawDelta > Math.PI) yawDelta = Math.PI * 2 - yawDelta;
-    if (yawDelta > 0.01) return false;
-    const joints = handles.arm;
-    if (Math.abs(joints.j2.rotation.x - arm.j2) > 0.02) return false;
-    if (Math.abs(joints.j3.rotation.x - arm.j3) > 0.02) return false;
-    if (mode !== "orbit" && camera.position.distanceTo(desired) > 0.04) return false;
-    if (!instant() && state.phase === "scan") return false;
-    if (!instant() && state.faults.includes("expired") && state.phase === "scan") return false;
-    if (!instant() && state.phase === "stuck") return false;
-    return true;
+  function aisleAim(out) {
+    const origin = handles.perception.getWorldPosition(new Vector3());
+    const yaw = handles.robot.rotation.y;
+    const fx = Math.sin(yaw);
+    const fz = Math.cos(yaw);
+    let limit = 4;
+    if (fz < -0.05) limit = Math.min(limit, (-2.55 - origin.z) / fz);
+    if (fx < -0.05) limit = Math.min(limit, (-4.5 - origin.x) / fx);
+    if (fx > 0.05) limit = Math.min(limit, (4.5 - origin.x) / fx);
+    if (limit < 1.15) {
+      const along = Math.abs(fz) > Math.abs(fx) ? 0 : -Math.sign(fx || 1);
+      if (along === 0) out.set(handles.robot.position.x, origin.y, LAYOUT.corridorZ + 2.2);
+      else out.set(origin.x + along * 2.8, origin.y, LAYOUT.corridorZ);
+      return out;
+    }
+    const look = Math.min(2.8, Math.max(1.4, limit * 0.75));
+    out.set(origin.x + fx * look, origin.y, origin.z + fz * look);
+    return out;
+  }
+
+  function frameSensor(cam) {
+    const target = aimPoint();
+    if (cam.parent) cam.removeFromParent();
+    scene.add(cam);
+    const eye = new Vector3();
+    if (wristView()) {
+      const mount = handles.arm.cameraMount;
+      mount.getWorldPosition(eye);
+      const fromRobot = new Vector3(handles.robot.position.x - target.x, 0, handles.robot.position.z - target.z);
+      if (fromRobot.lengthSq() < 0.04) {
+        const yaw = handles.robot.rotation.y;
+        fromRobot.set(-Math.sin(yaw), 0, -Math.cos(yaw));
+      }
+      fromRobot.normalize();
+      // Keep the picture on the wrist axis, but never closer than a readable standoff.
+      const stand = target.clone().addScaledVector(fromRobot, 0.34);
+      stand.y = target.y + 0.01;
+      if (eye.distanceTo(target) < 0.26 || eye.distanceTo(stand) > 0.22) eye.copy(stand);
+      cam.fov = 48;
+    } else {
+      const yaw = handles.robot.rotation.y;
+      const origin = handles.robot.position;
+      const fx = Math.sin(yaw);
+      const fz = Math.cos(yaw);
+      let wall = 6;
+      if (fx < -0.05) wall = Math.min(wall, (-4.55 - origin.x) / fx);
+      if (fx > 0.05) wall = Math.min(wall, (4.55 - origin.x) / fx);
+      if (fz < -0.05) wall = Math.min(wall, (-2.5 - origin.z) / fz);
+      const look = wall < 2.4 ? Math.max(0.85, wall * 0.5) : Math.min(3.2, wall * 0.72);
+      eye.set(origin.x + fx * 0.7, 0.95, origin.z + fz * 0.7);
+      target.set(origin.x + fx * (0.7 + look), 0.28, origin.z + fz * (0.7 + look));
+      cam.fov = 62;
+    }
+    cam.position.copy(eye);
+    cam.near = 0.02;
+    cam.up.set(0, 1, 0);
+    cam.lookAt(target);
+    cam.updateMatrixWorld();
+  }
+
+  function aimPoint() {
+    handles.robot.updateWorldMatrix(true, true);
+    if (!wristView()) return aisleAim(new Vector3());
+    if ((state.phase === "rescan" || state.phase === "pick" || state.phase === "place") && holding) {
+      return handles.carried.userData.label.getWorldPosition(new Vector3());
+    }
+    if (state.phase === "scanLocation" || state.phase === "place") {
+      const id = state.locationId || (state.stop === "quarantine" ? "QTN-01" : "STG-PT-01");
+      const plate = handles.plates[id] || handles.plates["STG-PT-01"];
+      return plate.getWorldPosition(new Vector3());
+    }
+    return handles.labelAnchor(state.subjectSlot || state.slot || 1);
   }
 
   function placeCamera(dt) {
     const snap = instant();
+    if (mode === "eye") {
+      frameSensor(camera);
+      camera.aspect = cssWidth / Math.max(1, cssHeight);
+      camera.updateProjectionMatrix();
+      if (handles.clock.visible) handles.clock.lookAt(camera.position);
+      return;
+    }
+    if (camera.fov !== 34) {
+      camera.fov = 34;
+      camera.near = 0.08;
+      camera.updateProjectionMatrix();
+    }
     if (mode === "orbit") {
       const sinPhi = Math.sin(phi);
       desired.set(
@@ -336,8 +847,8 @@ export function createRoom(canvas, context, light) {
       right.set(forward.z, 0, -forward.x);
       const origin = handles.robot.position;
       if (mode === "follow") {
-        desired.copy(origin).addScaledVector(forward, -3.1).add(new Vector3(0, 2.35, 0));
-        scratch.copy(origin).add(new Vector3(0, 0.7, 0)).addScaledVector(forward, 0.4);
+        desired.copy(origin).addScaledVector(forward, -4.6).add(new Vector3(0, 2.05, 0));
+        scratch.copy(origin).add(new Vector3(0, 0.45, 0)).addScaledVector(forward, 3.2);
       } else {
         desired.copy(origin).addScaledVector(right, 0.72).addScaledVector(forward, -1.15).add(new Vector3(0, 1.45, 0));
         scratch.copy(origin).add(new Vector3(0, 0.75, 0)).addScaledVector(forward, 0.85);
@@ -350,17 +861,32 @@ export function createRoom(canvas, context, light) {
   }
 
   function readHud() {
-    const aiming = state.phase !== "drive" && state.phase !== "stuck";
-    const mismatch = state.faults.includes("wrong-lot") && (state.phase === "scan" || state.lot === "LOT-W4302");
-    const expired = state.faults.includes("expired") && (state.expiredSlot === (state.subjectSlot || 1) || state.phase === "scan" || state.expiredKind === "record");
-    let status = "TRACKING";
+    const mismatch = state.faults.includes("wrong-lot") && state.phase === "scan";
+    const expired = state.faults.includes("expired") && (state.phase === "scan" || state.phase === "pick");
+    const decoding = state.phase === "scan" || state.phase === "rescan" || state.phase === "scanLocation";
+    let status = "IDLE";
+    let code = "NO CODE";
     if (state.phase === "stuck") status = "HALTED";
-    else if (state.phase === "drive") status = "AISLE";
-    else if (mismatch) status = "MISMATCH";
-    else if (expired) status = "EXPIRED";
-    else if (state.phase === "scan") status = "DECODE";
-    else if (state.payload === "gripper") status = "IN GRIP";
-    const code = aiming ? state.lot : (state.phase === "stuck" ? "NO MOTION" : "NO CODE");
+    else if (state.phase === "drive" || state.phase === "approach" || base.mode === "drive" || base.mode === "reverse" || base.mode === "face") {
+      status = "AISLE";
+      code = "NO CODE";
+    } else if (mismatch) {
+      status = "MISMATCH";
+      code = state.lot || "NO CODE";
+    } else if (expired && state.phase === "scan") {
+      status = "EXPIRED";
+      code = state.lot || "NO CODE";
+    } else if (state.phase === "scanLocation") {
+      status = "DECODE";
+      code = state.locationId || "NO CODE";
+    } else if (state.phase === "scan" || state.phase === "rescan") {
+      status = "DECODE";
+      code = state.lot || "NO CODE";
+    } else if (state.phase === "pick" || state.phase === "place") {
+      status = state.phase === "place" ? "PLACE" : "PICK";
+      code = state.lot || "NO CODE";
+    }
+    const aiming = decoding || expired;
     let confidence = "97.2%";
     if (!aiming) confidence = state.phase === "stuck" ? "—" : "99.0%";
     else if (mismatch) confidence = "93.4%";
@@ -426,7 +952,7 @@ export function createRoom(canvas, context, light) {
       overlayCtx.fillText(hud.status, boxX, boxY - 4);
       overlayCtx.globalAlpha = 1;
     }
-    if (state.phase === "scan") {
+    if (state.phase === "scan" || state.phase === "scanLocation" || state.phase === "rescan") {
       const travel = instant() ? 0.42 : (performance.now() / 850) % 1;
       const y = panel.view.y + 6 + travel * (panel.view.h - 12);
       overlayCtx.strokeStyle = hud.mismatch || hud.expired ? "rgba(255, 140, 120, 0.9)" : "rgba(150, 255, 220, 0.9)";
@@ -463,16 +989,9 @@ export function createRoom(canvas, context, light) {
     if (sx >= bufW || sy >= bufH) return;
     sw = Math.max(2, Math.min(sw, bufW - sx));
     sh = Math.max(2, Math.min(sh, bufH - sy));
-    const target = aimPoint();
-    if (state.phase === "drive" || state.phase === "stuck") {
-      handles.perception.getWorldPosition(robotCam.position);
-    } else {
-      robotCam.position.set(target.x + 0.05, target.y + 0.01, target.z + 0.7);
-    }
+    frameSensor(robotCam);
     robotCam.aspect = view.w / view.h;
     robotCam.updateProjectionMatrix();
-    robotCam.up.set(0, 1, 0);
-    robotCam.lookAt(target);
     renderer.setScissorTest(true);
     renderer.setViewport(sx, sy, sw, sh);
     renderer.setScissor(sx, sy, sw, sh);
@@ -510,10 +1029,12 @@ export function createRoom(canvas, context, light) {
   function frame(now) {
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
-    applyMotion(dt, false);
+    updateMotion(dt);
     renderAll(dt);
-    if (allow && !motionSettled()) raf = requestAnimationFrame(frame);
-    else raf = 0;
+    const cameraMoving = mode !== "orbit" && camera.position.distanceTo(desired) > 0.05;
+    if (allow && (!motionSettled() || wristView() || cameraMoving || performance.now() < flashUntil)) {
+      raf = requestAnimationFrame(frame);
+    } else raf = 0;
   }
 
   function startLoop() {
@@ -531,12 +1052,13 @@ export function createRoom(canvas, context, light) {
   function draw(width, height, stateOrStop, slot) {
     if (!allow || !width || !height) return;
     resize(width, height);
-    state = normalize(stateOrStop, slot);
-    applyMotion(primed ? 0 : 1, !primed || instant());
+    const next = normalize(stateOrStop, slot);
+    state = next;
+    if (!primed || instant()) snapMotion();
+    else if (sceneKey(next) !== job.key) beginJob(sceneKey(next));
     primed = true;
-    renderAll(instant() ? 1 : 0);
-    if (!motionSettled()) startLoop();
-    else stopLoop();
+    renderAll(0);
+    startLoop();
   }
 
   function onPointerDown(event) {
@@ -600,11 +1122,32 @@ export function createRoom(canvas, context, light) {
     return {x: handles.robot.position.x, z: handles.robot.position.z, yaw: handles.robot.rotation.y};
   }
 
+  function camDebug() {
+    handles.robot.updateWorldMatrix(true, true);
+    const pos = new Vector3();
+    const dir = new Vector3();
+    const mount = (state.phase === "scan" || state.phase === "scanLocation" || state.phase === "rescan" || state.phase === "pick" || state.phase === "place")
+      ? handles.arm.cameraMount : handles.perception;
+    mount.getWorldPosition(pos);
+    const target = aimPoint();
+    robotCam.getWorldDirection(dir);
+    const joints = handles.arm;
+    return {
+      mount: {x: pos.x, y: pos.y, z: pos.z},
+      target: {x: target.x, y: target.y, z: target.z},
+      dir: {x: dir.x, y: dir.y, z: dir.z},
+      parent: robotCam.parent?.name || robotCam.parent?.type || "",
+      joints: {
+        j1: joints.j1.rotation.y, j2: joints.j2.rotation.x, j3: joints.j3.rotation.x, j4: joints.j4.rotation.x,
+      },
+    };
+  }
+
   function setCamera(next) {
-    if (next === "orbit" || next === "follow" || next === "shoulder") mode = next;
+    if (next === "orbit" || next === "follow" || next === "shoulder" || next === "eye") mode = next;
     if (allow) {
       renderAll(instant() ? 1 : 0);
-      if (!motionSettled()) startLoop();
+      startLoop();
     }
   }
 
@@ -617,5 +1160,5 @@ export function createRoom(canvas, context, light) {
     return hud;
   }
 
-  return {draw, dispose, robotPose, setCamera, setRunning, perception};
+  return {draw, dispose, robotPose, setCamera, setRunning, perception, motionSettled, camDebug, motionDebug};
 }

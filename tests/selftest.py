@@ -1,4 +1,4 @@
-"""Exercise the lights-out staging run in Chromium. Run with python tests/selftest.py."""
+"""Exercise the material-staging run in Chromium. Run with python tests/selftest.py."""
 
 import csv
 import io
@@ -57,13 +57,35 @@ def advance(page):
     return state(page)
 
 
+def release_staging(page):
+    button = page.locator("#release-staging")
+    button.wait_for(state="visible", timeout=20000)
+    current = state(page)
+    check(current["pose"]["stop"] == "dock", "robot left the dock before release")
+    check(not any(row["action"] == "Mission sent to fleet" for row in current["audit"]),
+          "mission was sent before the staging order was released")
+    check(page.locator("#release-user").input_value() == REVIEWER, "release user was not pre-filled")
+    check(page.locator("#release-password").input_value() == PASSWORD, "release password was not pre-filled")
+    check(page.locator("#release-password").get_attribute("type") == "password", "release password is not masked")
+    check(page.locator("#release-meaning").input_value() == "Staging order released", "release meaning is wrong")
+    button.click()
+    released = state(page)
+    check(released["pending"] is None, "staging release did not clear")
+    check(any(row["action"] == "Staging order released" and row["meaning"] == "Staging order released"
+              for row in released["audit"]), "staging release was not recorded")
+    check(PASSWORD not in json.dumps(released), "release password retained in state")
+
+
 def until(page, predicate, description):
-    for _ in range(40):
+    for _ in range(80):
         current = state(page)
         if predicate(current):
             return current
         check(current["status"] != "ready", f"finished before {description}")
         if current["pending"]:
+            if current["pending"]["type"] == "release":
+                release_staging(page)
+                continue
             raise AssertionError(f"signature blocked {description}")
         advance(page)
     raise AssertionError(f"never reached {description}")
@@ -177,8 +199,10 @@ def full_run(page, origin):
     banner = page.locator(".banner")
     check(banner.is_visible() and "Prototype for illustration, not a validated system" in banner.inner_text(),
           "prototype banner is missing")
-    check("Lights-Out Material Staging" in page.locator("h1").inner_text(), "title was not updated")
+    check("MES x Robotics: Material Staging" in page.locator("h1").inner_text(), "title was not updated")
+    check("lights-out" not in page.locator("body").inner_text().lower(), "lights-out wording is still on the page")
     check(page.locator("#auto-play").get_attribute("aria-pressed") == "true", "the run did not start on load")
+    release_staging(page)
     check(page.locator("#next").count() == 0 and page.locator("#lens-toggle").count() == 0, "Next or the ALCOA lens is still on the page")
     floor, story = (page.locator(selector).bounding_box() for selector in ("#floor-panel", "#mes-panel"))
     check(floor["x"] + floor["width"] <= story["x"] + 1, "desktop panels are not side by side")
@@ -195,6 +219,10 @@ def full_run(page, origin):
     check(len(failed) == 1 and "2026-11-15" in failed[0]["newValue"] and "LOT-K1099" in failed[0]["newValue"],
           "the third pick did not record the expired lot")
     check(any(row["action"] == "Expired container quarantined" for row in current["audit"]), "expired container was not quarantined")
+    locations = [row["newValue"] for row in current["audit"] if row["action"] == "Location ID scanned"]
+    check(any("STG-PT-01" in value for value in locations), "staging location STG-PT-01 was not scanned")
+    check(any("QTN-01" in value for value in locations), "reject location QTN-01 was not scanned")
+    check(any(row["action"] == "Destination check passed" for row in current["audit"]), "destination check was not recorded")
     check(any(row["action"] == "FEFO check passed" and "LOT-K3302" in row["newValue"] for row in current["audit"]),
           "the replacement lot was not scanned")
     passed = [row for row in current["audit"] if row["outcome"] == "pass"]
@@ -288,6 +316,7 @@ def run():
         page.goto(origin + "/?fast=1&view=3d")
         page.locator("#floor-view-note:text-matches('webgl', 'i')").wait_for(state="visible", timeout=30000)
         check_2d(page)
+        release_staging(page)
         sign_expired(page)
         for _ in range(40):
             if state(page)["beat"] == "summary":

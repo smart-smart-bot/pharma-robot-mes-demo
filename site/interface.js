@@ -37,9 +37,31 @@
     parent.replaceChildren(fragment);
   }
 
-  function delay() {
+  const DWELL = {
+    show: 1500,
+    mes: 2000,
+    dispatch: 800,
+    ack: 600,
+    align: 600,
+    scan: 2000,
+    location: 1800,
+    brief: 1000,
+    gap: 400,
+    reconcile: 2000,
+    summary: 1500,
+  };
+
+  function delayFor(current) {
+    if (fast || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return 240;
     const speed = Number($("play-speed").value) || 1;
-    return (fast ? 240 : 1300) / speed;
+    return (DWELL[current.dwell] || 800) / speed;
+  }
+
+  function motionReady() {
+    const floorReady = window.plantMotionSettled ? window.plantMotionSettled() : true;
+    const view = window.cleanroomView;
+    const roomReady = view && typeof view.motionSettled === "function" ? view.motionSettled() : true;
+    return floorReady && roomReady;
   }
 
   function stopPlay() {
@@ -59,13 +81,27 @@
       $("auto-play").textContent = "Pause";
       return;
     }
-    timer = setTimeout(() => {
-      const result = demo.next();
-      if (!result.ok) {
-        stopPlay();
-        showError(result.error);
+    const dwell = delayFor(current);
+    const waitMotion = () => {
+      if (!playing) return;
+      if (!motionReady()) {
+        timer = setTimeout(waitMotion, 80);
+        return;
       }
-    }, delay());
+      timer = setTimeout(() => {
+        if (!playing) return;
+        if (!motionReady()) {
+          waitMotion();
+          return;
+        }
+        const result = demo.next();
+        if (!result.ok) {
+          stopPlay();
+          showError(result.error);
+        }
+      }, dwell);
+    };
+    waitMotion();
   }
 
   function kick() {
@@ -161,12 +197,12 @@
       : s.stage;
     host.replaceChildren();
     if (view === "schedule") {
-      host.append(element("p", "The scheduler balances equipment, material availability and the people roster, then releases the slot on its own."));
+      host.append(element("p", "The scheduler balances equipment, material availability and the roster, then proposes a slot. A person still releases the staging order."));
       host.append(weekBoard(s));
       if (s.proposal) host.append(element("p", "Scheduled: Batch B-001 · Tue 08:00 · Line 1 · Product X drug substance · 200 L.", "story-note"));
     } else if (view === "erp") {
       const order = s.order;
-      host.append(element("p", "ERP created and released this process order automatically."));
+      host.append(element("p", "ERP created this process order and set the status to Released. That does not start the robot."));
       const info = element("dl", undefined, "facts");
       facts(info, [["Order no.", order.number], ["Product", order.product], ["Batch", order.batch], ["Batch size", order.size],
         ["Recipe", order.recipe + " version " + order.recipeVersion], ["Status", order.status], ["Start", order.due]]);
@@ -189,11 +225,14 @@
       }
       host.append(element("h3", "Material pick list"), list);
     } else if (view === "robot" || view === "reconcile") {
-      host.append(element("p", "Trip " + (s.activeTrip || s.trips) + " of 3 · " + s.staged.length + " staged", "story-note"));
+      if (s.beat === "awaitRelease") {
+        host.append(element("p", "The pick list is ready and the robot is still at the dock. Sign to release the staging order. Meaning: Staging order released."));
+      }
+      host.append(element("p", "Trip " + (s.activeTrip || Math.min(s.trips + 1, 3)) + " of 3 · " + s.staged.length + " staged", "story-note"));
       const list = element("ul", undefined, "bom");
       for (const row of s.pickList) {
         const item = element("li");
-        item.append(element("strong", row.name), element("span", row.lot + " · " + row.state));
+        item.append(element("strong", row.name), element("span", row.lot + " · exp " + row.expiry + " · " + row.state));
         list.append(item);
       }
       host.append(list);
@@ -216,7 +255,26 @@
       jump.id = "show-audit";
       host.append(jump);
     }
-    $("step-title").textContent = view === "summary" ? "Batch ready" : stageLabels[s.stage];
+    const beatTitles = [
+      ["awaitRelease", "Release staging order"],
+      ["dispatch", "Mission sent"],
+      ["ack", "Order acknowledged"],
+      ["approach", "Driving to the rack"],
+      ["scan-kit-expired", "Expired label"],
+      ["scan-", "Label scan"],
+      ["pick", "Pick"],
+      ["drive-reject", "Driving to the reject bay"],
+      ["drive-", "Driving to staging"],
+      ["locate-reject", "Reject location"],
+      ["locate-", "Location scan"],
+      ["rescan", "Container re-scan"],
+      ["deliver", "Place"],
+      ["quarantine", "Quarantine"],
+      ["home", "Return to dock"],
+      ["reconciled", "Reconcile"],
+    ];
+    const beatTitle = beatTitles.find(([prefix]) => s.beat === prefix || s.beat.startsWith(prefix));
+    $("step-title").textContent = view === "summary" ? "Batch ready" : (beatTitle ? beatTitle[1] : stageLabels[s.stage]);
     $("step-description").textContent = s.summary;
   }
 
@@ -246,6 +304,9 @@
     plant.dataset.tone = pose.tone || "verify";
     plant.dataset.fast = fast ? "1" : "0";
     plant.dataset.lot = pose.lot || "";
+    plant.dataset.locationId = pose.locationId || "";
+    plant.dataset.stagedCount = String(pose.stagedCount || 0);
+    plant.dataset.bayFull = pose.bayFull ? "1" : "0";
     plant.dataset.expiredKind = pose.expiredKind || "";
     plant.dataset.subjectSlot = String(pose.subjectSlot || pose.slot || 1);
     plant.dataset.wrongSlot = String(pose.wrongSlot || 0);
@@ -319,15 +380,20 @@
       shownSignature = null;
       closeSignature();
     }
-    $("run-status").textContent = s.status === "ready" ? "Ready to start" : s.status === "signature" ? "Human intervention" : s.batchStatus || "Running";
-    $("run-status").dataset.status = s.status === "ready" ? "complete" : s.status === "signature" ? "signature" : "active";
+    $("run-status").textContent = s.status === "ready" ? "Ready to start"
+      : s.status === "signature" ? "Human intervention"
+      : s.status === "release" ? "Awaiting release"
+      : s.batchStatus || "Running";
+    $("run-status").dataset.status = s.status === "ready" ? "complete" : s.status === "signature" || s.status === "release" ? "signature" : "active";
     renderFlow(s);
     renderStory(s);
     renderAudit(s);
     renderExceptions(s);
     renderPlant(s);
     $("material-result").textContent = s.summary;
-    if (!s.pending) {
+    const release = s.pending && s.pending.type === "release";
+    $("release-form").hidden = !release;
+    if (!s.pending || release) {
       shownSignature = null;
       closeSignature();
     } else openSignature(s);
@@ -374,6 +440,20 @@
   $("sig-close").addEventListener("click", closeSignature);
   $("sig-cancel").addEventListener("click", closeSignature);
   $("alarm").addEventListener("click", () => openSignature(demo.state()));
+  $("release-form").addEventListener("submit", event => {
+    event.preventDefault();
+    const result = demo.releaseStaging({
+      userId: $("release-user").value.trim(),
+      password: $("release-password").value,
+      meaning: "Staging order released",
+    });
+    if (!result.ok) {
+      $("release-error").hidden = false;
+      $("release-error").textContent = result.error;
+      return;
+    }
+    $("release-error").hidden = true;
+  });
   $("signature-form").addEventListener("submit", event => {
     event.preventDefault();
     if ($("sign-submit").disabled) return;
