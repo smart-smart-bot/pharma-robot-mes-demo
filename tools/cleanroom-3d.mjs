@@ -4,7 +4,9 @@ import {
   Vector3, WebGLRenderer,
 } from "three";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { LAYOUT, buildCleanroom, zoneColor } from "./cleanroom-model.js";
+import {
+  CARRY, CLEARANCE, FOOTPRINT, LAYOUT, SOLIDS, buildCleanroom, footprintHits, planRoute, zoneColor,
+} from "./cleanroom-model.js";
 
 const DEG = Math.PI / 180;
 const MOTION = {
@@ -89,21 +91,20 @@ function baseTarget(state) {
 }
 
 function panelLayout(width, height) {
-  const w = Math.round(Math.min(300, Math.max(180, width * 0.4)));
-  const h = Math.round(Math.min(220, Math.max(136, w * 0.72)));
-  const margin = 12;
-  const x = Math.max(8, width - w - margin);
-  const y = Math.max(8, height - h - margin);
-  const header = 28;
-  const footer = 50;
+  const w = Math.round(Math.min(300, Math.max(200, width * 0.34)));
+  const h = Math.round(w * 0.78);
+  const x = 12;
+  const y = Math.max(8, height - h - 12);
+  const header = 26;
+  const footer = 34;
   const inset = 8;
-  return {
-    x, y, w, h, header, footer,
-    view: {
-      x: x + inset, y: y + header, w: w - inset * 2,
-      h: Math.max(40, h - header - footer),
-    },
+  const view = {
+    x: x + inset,
+    y: y + header,
+    w: w - inset * 2,
+    h: Math.max(48, h - header - footer),
   };
+  return {x, y, w, h, header, footer, view};
 }
 
 function roundRect(ctx, x, y, w, h, r) {
@@ -145,6 +146,7 @@ export function createRoom(canvas, context, light) {
   let phi = HOME.phi;
   let radius = HOME.radius;
   let mode = "orbit";
+  let holdFrame = false;
   let dragging = false;
 
   scene.add(new HemisphereLight(0xf4f8ff, 0x9eaaa6, 0.28));
@@ -212,7 +214,18 @@ export function createRoom(canvas, context, light) {
   }
 
   function travelPose() {
-    return {j1: 0, j2: -1.05, j3: 1.9, j4: -0.7, j5: 0, j6: 0, grip: holding ? 1 : 0};
+    const pose = solveArm({x: 0, y: 0.72, z: 0.28}, L2_FINGER);
+    pose.j1 = 0;
+    pose.grip = holding ? 1 : 0;
+    return pose;
+  }
+
+  function applyFingers() {
+    const closed = CARRY.radius + 0.02;
+    const open = closed + 0.12;
+    const x = closed + (1 - grip) * (open - closed);
+    handles.arm.fingerL.position.x = -x;
+    handles.arm.fingerR.position.x = x;
   }
 
   function rescanPose() {
@@ -220,19 +233,7 @@ export function createRoom(canvas, context, light) {
   }
 
   function routeBetween(from, dest) {
-    const spine = LAYOUT.corridorZ;
-    const onSpine = point => Math.abs(point.z - spine) < 0.3;
-    const points = [];
-    const push = point => {
-      const last = points.length ? points[points.length - 1] : from;
-      if (Math.hypot(point.x - last.x, point.z - last.z) > 0.05) points.push(point);
-    };
-    if (!onSpine(from)) push({x: from.x, z: spine});
-    if (!onSpine(dest)) {
-      push({x: dest.x, z: spine});
-      push({x: dest.x, z: dest.z});
-    } else push({x: dest.x, z: dest.z});
-    return points;
+    return planRoute(from, dest).slice(1);
   }
 
   function solveArm(target, reach) {
@@ -242,8 +243,8 @@ export function createRoom(canvas, context, light) {
     const j1 = Math.atan2(dx, dz);
     const horizontal = Math.hypot(dx, dz);
     let best = null;
-    for (let j2 = -2.2; j2 <= 1.6; j2 += 0.04) {
-      for (let j3 = -2.6; j3 <= 2.2; j3 += 0.04) {
+    for (let j2 = -2.8; j2 <= 2.2; j2 += 0.05) {
+      for (let j3 = -3.05; j3 <= 3.05; j3 += 0.05) {
         const y = -L1 * Math.sin(j2) - reach * Math.sin(j2 + j3);
         const z = L1 * Math.cos(j2) + reach * Math.cos(j2 + j3);
         const pos = (y - dy) ** 2 + (z - horizontal) ** 2;
@@ -495,6 +496,7 @@ export function createRoom(canvas, context, light) {
       steps.push({type: "grip", closed: true});
       steps.push({type: "pause", seconds: 0.5});
       steps.push({type: "lift"});
+      steps.push({type: "extract"});
       steps.push({type: "tuck"});
     } else if (state.phase === "place") {
       steps.push({type: "reach", place: true, reach: L2_FINGER});
@@ -514,6 +516,16 @@ export function createRoom(canvas, context, light) {
         step.dest,
       );
       base.mode = base.path.length ? "drive" : "hold";
+      base.lin = 0;
+      base.yawRate = 0;
+    } else if (step.type === "extract") {
+      const yaw = handles.robot.rotation.y;
+      const retreatsPlusZ = Math.cos(yaw) < -0.4;
+      const distance = retreatsPlusZ
+        ? Math.max(0.45, LAYOUT.laneZ - handles.robot.position.z)
+        : 0.7;
+      base.mode = "reverse";
+      base.reverseLeft = distance;
       base.lin = 0;
       base.yawRate = 0;
     } else if (step.type === "reverse") {
@@ -559,7 +571,7 @@ export function createRoom(canvas, context, light) {
       handles.arm.j2.rotation.x = step.baseJ2 - 0.2 * shaped;
       return eased >= 1;
     }
-    if (step.type === "drive" || step.type === "reverse" || step.type === "face") return base.mode === "hold";
+    if (step.type === "drive" || step.type === "reverse" || step.type === "extract" || step.type === "face") return base.mode === "hold";
     return true;
   }
 
@@ -589,9 +601,7 @@ export function createRoom(canvas, context, light) {
     else if (state.phase === "rescan") pose = rescanPose();
     else if (state.phase === "place") pose = travelPose();
     applyPose(pose);
-    const spread = 0.016 + (1 - grip) * 0.046;
-    handles.arm.fingerL.position.x = -spread;
-    handles.arm.fingerR.position.x = spread;
+    applyFingers();
     base.mode = "hold";
     base.path = [];
     base.lin = 0;
@@ -614,9 +624,7 @@ export function createRoom(canvas, context, light) {
       }
     }
     updateBase(dt);
-    const spread = 0.016 + (1 - grip) * 0.046;
-    handles.arm.fingerL.position.x = -spread;
-    handles.arm.fingerR.position.x = spread;
+    applyFingers();
     handles.robot.updateWorldMatrix(true, true);
   }
 
@@ -816,6 +824,7 @@ export function createRoom(canvas, context, light) {
   }
 
   function placeCamera(dt) {
+    if (holdFrame) return;
     const snap = instant();
     if (mode === "eye") {
       frameSensor(camera);
@@ -925,41 +934,27 @@ export function createRoom(canvas, context, light) {
     overlayCtx.strokeRect(panel.view.x - 1, panel.view.y - 1, panel.view.w + 2, panel.view.h + 2);
     overlayCtx.fillStyle = "#f3fffb";
     overlayCtx.font = "700 12px Arial, sans-serif";
-    overlayCtx.fillText("ROBOT CAMERA", panel.x + 10, panel.y + 18);
-    overlayCtx.font = "700 12px Consolas, monospace";
+    overlayCtx.fillText("ROBOT CAMERA", panel.x + 10, panel.y + 17);
+    overlayCtx.font = "700 11px Consolas, monospace";
     overlayCtx.fillStyle = hud.mismatch ? "#ffd0c8" : hud.expired ? "#ffe0ad" : "#b6f3cf";
+    const status = hud.status || "";
+    overlayCtx.fillText(status, panel.x + 118, panel.y + 17);
     const conf = hud.confidence || "";
-    overlayCtx.fillText(conf, panel.x + panel.w - overlayCtx.measureText(conf).width - 10, panel.y + 18);
+    overlayCtx.fillText(conf, panel.x + panel.w - overlayCtx.measureText(conf).width - 10, panel.y + 17);
     if (hud.aiming) {
-      const flash = hud.expired && !instant() ? 0.55 + 0.45 * Math.abs(Math.sin(performance.now() / 160)) : 1;
       const color = hud.mismatch ? "#ff6a60" : hud.expired ? "#ff3b30" : "#9af0c8";
-      overlayCtx.globalAlpha = flash;
-      const boxW = panel.view.w * 0.56;
-      const boxH = panel.view.h * 0.62;
+      const boxW = panel.view.w * 0.72;
+      const boxH = panel.view.h * 0.72;
       const boxX = panel.view.x + (panel.view.w - boxW) / 2;
       const boxY = panel.view.y + (panel.view.h - boxH) / 2;
-      const tick = Math.max(10, boxW * 0.16);
+      const tick = Math.max(8, boxW * 0.12);
       overlayCtx.strokeStyle = color;
-      overlayCtx.lineWidth = 2.4;
+      overlayCtx.lineWidth = 2;
       overlayCtx.beginPath();
       overlayCtx.moveTo(boxX, boxY + tick); overlayCtx.lineTo(boxX, boxY); overlayCtx.lineTo(boxX + tick, boxY);
       overlayCtx.moveTo(boxX + boxW - tick, boxY); overlayCtx.lineTo(boxX + boxW, boxY); overlayCtx.lineTo(boxX + boxW, boxY + tick);
       overlayCtx.moveTo(boxX, boxY + boxH - tick); overlayCtx.lineTo(boxX, boxY + boxH); overlayCtx.lineTo(boxX + tick, boxY + boxH);
       overlayCtx.moveTo(boxX + boxW - tick, boxY + boxH); overlayCtx.lineTo(boxX + boxW, boxY + boxH); overlayCtx.lineTo(boxX + boxW, boxY + boxH - tick);
-      overlayCtx.stroke();
-      overlayCtx.font = "700 11px Consolas, monospace";
-      overlayCtx.fillStyle = color;
-      overlayCtx.fillText(hud.status, boxX, boxY - 4);
-      overlayCtx.globalAlpha = 1;
-    }
-    if (state.phase === "scan" || state.phase === "scanLocation" || state.phase === "rescan") {
-      const travel = instant() ? 0.42 : (performance.now() / 850) % 1;
-      const y = panel.view.y + 6 + travel * (panel.view.h - 12);
-      overlayCtx.strokeStyle = hud.mismatch || hud.expired ? "rgba(255, 140, 120, 0.9)" : "rgba(150, 255, 220, 0.9)";
-      overlayCtx.lineWidth = 1.4;
-      overlayCtx.beginPath();
-      overlayCtx.moveTo(panel.view.x + 6, y);
-      overlayCtx.lineTo(panel.view.x + panel.view.w - 6, y);
       overlayCtx.stroke();
     }
     overlayCtx.fillStyle = "#d5ebe4";
@@ -1144,6 +1139,7 @@ export function createRoom(canvas, context, light) {
   }
 
   function setCamera(next) {
+    holdFrame = false;
     if (next === "orbit" || next === "follow" || next === "shoulder" || next === "eye") mode = next;
     if (allow) {
       renderAll(instant() ? 1 : 0);
@@ -1160,5 +1156,77 @@ export function createRoom(canvas, context, light) {
     return hud;
   }
 
-  return {draw, dispose, robotPose, setCamera, setRunning, perception, motionSettled, camDebug, motionDebug};
+  function frameCarry() {
+    handles.robot.updateWorldMatrix(true, true);
+    const drum = handles.carried.getWorldPosition(new Vector3());
+    const side = new Vector3(1, 0.15, 0.35).applyQuaternion(handles.robot.quaternion).normalize();
+    holdFrame = true;
+    camera.position.copy(drum).addScaledVector(side, 0.9);
+    camera.up.set(0, 1, 0);
+    camera.lookAt(drum);
+    camera.updateMatrixWorld();
+  }
+
+  return {draw, dispose, robotPose, setCamera, setRunning, perception, motionSettled, camDebug, motionDebug, collisionAudit, frameCarry};
+}
+
+function circleHits(x, z, radius, solid) {
+  const closestX = Math.max(solid.minX, Math.min(x, solid.maxX));
+  const closestZ = Math.max(solid.minZ, Math.min(z, solid.maxZ));
+  return Math.hypot(x - closestX, z - closestZ) < radius;
+}
+
+function collisionAudit() {
+  const stops = [
+    LAYOUT.dock,
+    {x: LAYOUT.slotX[1], z: LAYOUT.rackStopZ[1]},
+    LAYOUT.airlock,
+    {x: LAYOUT.slotX[2], z: LAYOUT.rackStopZ[2]},
+    LAYOUT.airlock,
+    {x: LAYOUT.slotX[3], z: LAYOUT.rackStopZ[3]},
+    LAYOUT.quarantine,
+    {x: LAYOUT.slotX[4], z: LAYOUT.rackStopZ[4]},
+    LAYOUT.airlock,
+    LAYOUT.dock,
+  ];
+  const hits = [];
+  let samples = 0;
+  const tucked = {x: 0, z: 0.28, radius: CARRY.radius};
+  const tuckedInside = Math.abs(tucked.x) + tucked.radius <= FOOTPRINT.hx + 0.001
+    && Math.abs(tucked.z) + tucked.radius <= FOOTPRINT.hz + 0.001;
+  if (!tuckedInside) hits.push({kind: "tuck", detail: "carried drum outside the footprint"});
+  for (let leg = 0; leg < stops.length - 1; leg++) {
+    const path = planRoute(stops[leg], stops[leg + 1]);
+    for (let i = 0; i < path.length - 1; i++) {
+      const from = path[i];
+      const to = path[i + 1];
+      const length = Math.hypot(to.x - from.x, to.z - from.z);
+      const steps = Math.max(1, Math.ceil(length / 0.12));
+      for (let step = 0; step <= steps; step++) {
+        const t = step / steps;
+        const x = from.x + (to.x - from.x) * t;
+        const z = from.z + (to.z - from.z) * t;
+        const yaw = Math.atan2(to.x - from.x, to.z - from.z);
+        samples += 1;
+        const body = footprintHits(x, z, yaw);
+        if (body.length) hits.push({kind: "body", x, z, yaw, solids: body, leg});
+        const cos = Math.cos(yaw);
+        const sin = Math.sin(yaw);
+        const loadX = x + tucked.x * cos + tucked.z * sin;
+        const loadZ = z - tucked.x * sin + tucked.z * cos;
+        for (const solid of SOLIDS) {
+          if (circleHits(loadX, loadZ, tucked.radius, solid)) {
+            hits.push({kind: "load", x: loadX, z: loadZ, solid: solid.id, leg});
+          }
+        }
+      }
+    }
+  }
+  return {
+    ok: hits.length === 0,
+    hits: hits.length,
+    samples,
+    clearance: CLEARANCE,
+    detail: hits.slice(0, 6),
+  };
 }

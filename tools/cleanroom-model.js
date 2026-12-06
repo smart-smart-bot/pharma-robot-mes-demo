@@ -17,11 +17,25 @@ export const LAYOUT = {
   corridor: {x: 0.12, z: 1.62, yaw: Math.PI / 2},
   dock: {x: -1.25, z: 1.58, yaw: Math.PI / 2},
   airlock: {x: 2.62, z: 0.55, yaw: Math.PI},
-  quarantine: {x: 0.55, z: 1.62, yaw: Math.PI / 2},
+  quarantine: {x: 1.2, z: 1.42, yaw: Math.PI},
   hatch: {x: 2.62, y: 0.98, z: -0.46},
   boothDrum: {x: 2.72, y: 0.86, z: -1.42},
-  bayDrop: {x: 1.48, y: 0.86, z: 1.62},
+  bayDrop: {x: 1.2, y: 0.78, z: 0.42},
+  laneZ: 1.55,
 };
+
+// Carried drum is scaled to this. The parallel jaw closes on that radius.
+export const CARRY = {scale: 0.8, radius: 0.176};
+export const FOOTPRINT = {hx: 0.52, hz: 0.48};
+export const CLEARANCE = 0.62;
+export const SOLIDS = [
+  {id: "rack", minX: -4.5, maxX: -1.72, minZ: -2.3, maxZ: -0.9},
+  {id: "back-wall", minX: -5.2, maxX: 5.2, minZ: -3.3, maxZ: -2.62},
+  {id: "left-wall", minX: -5.3, maxX: -4.62, minZ: -3, maxZ: 2.8},
+  {id: "right-wall", minX: 4.58, maxX: 5.3, minZ: -3, maxZ: 2.8},
+  {id: "booth", minX: 1.42, maxX: 4.75, minZ: -2.7, maxZ: -0.32},
+  {id: "bay", minX: 0.92, maxX: 1.5, minZ: 0.12, maxZ: 0.62},
+];
 
 // Nine n/w symbols, bar first. Values used by the batch labels match Code 39.
 const CODE39 = {
@@ -354,11 +368,15 @@ function buildArm(parent, materials) {
   const j6 = new Group();
   j6.position.z = 0.08;
   j5.add(j6);
-  const palm = addMesh(j6, new BoxGeometry(0.12, 0.055, 0.09), materials.joint, 0, 0, 0.06);
+  const palm = addMesh(j6, new BoxGeometry(0.5, 0.08, 0.12), materials.joint, 0, 0.02, 0.06);
   palm.castShadow = true;
-  const fingerGeo = new BoxGeometry(0.02, 0.032, 0.11);
-  const fingerL = addMesh(j6, fingerGeo, materials.shell, -0.045, 0, 0.14);
-  const fingerR = addMesh(j6, fingerGeo, materials.shell, 0.045, 0, 0.14);
+  const fingerGeo = new BoxGeometry(0.04, 0.28, 0.32);
+  const fingerL = addMesh(j6, fingerGeo, materials.shell, -0.196, 0, 0.34);
+  const fingerR = addMesh(j6, fingerGeo, materials.shell, 0.196, 0, 0.34);
+  const padGeo = new BoxGeometry(0.012, 0.2, 0.22);
+  const padMat = materials.rubber || materials.joint;
+  addMesh(fingerL, padGeo, padMat, 0.022, 0, 0);
+  addMesh(fingerR, padGeo, padMat, -0.022, 0, 0);
   const cameraMount = new Group();
   cameraMount.position.set(0, 0.07, 0.02);
   j6.add(cameraMount);
@@ -397,8 +415,8 @@ function buildRobot(materials, maps) {
   plate.castShadow = false;
   const arm = buildArm(robot, materials);
   const carried = buildDrum(materials, maps, maps.good);
-  carried.scale.set(0.72, 0.72, 0.72);
-  carried.position.set(0, -0.02, 0.24);
+  carried.scale.set(CARRY.scale, CARRY.scale, CARRY.scale);
+  carried.position.set(0, 0, 0.34);
   carried.visible = false;
   arm.grip.add(carried);
   const beacon = new Group();
@@ -510,7 +528,7 @@ function buildRoom(parent, materials, maps) {
   addPlate("WH-A-03", LAYOUT.slotX[3] - 0.34, 0.52, -1.02, 0);
   addPlate("WH-A-04", LAYOUT.slotX[4] + 0.34, 1.22, -1.08, 0);
   addPlate("STG-PT-01", 2.62, 1.12, -0.4, 0);
-  addPlate("QTN-01", 1.42, 1.05, 1.62, -Math.PI / 2);
+  addPlate("QTN-01", 1.2, 1.02, 0.68, 0);
 
   const drums = {};
   const spots = [
@@ -577,11 +595,10 @@ function buildRoom(parent, materials, maps) {
   addMesh(parent, new BoxGeometry(0.7, 0.9, 0.4), materials.panel, 3.9, 0.9, -2.15);
 
   // Reject bay: a marked stand beside the corridor, not a diagonal shortcut.
-  apron(1.55, 1.62, 1.2, 0.9, 0xf0d7b0, 0.5);
-  addMesh(parent, new BoxGeometry(0.42, 0.72, 0.42), materials.panel, 1.55, 0.36, 1.62);
-  addMesh(parent, new BoxGeometry(0.5, 0.04, 0.5), materials.steel, 1.55, 0.74, 1.62);
-  const baySign = addMesh(parent, new PlaneGeometry(0.46, 0.1), new MeshBasicMaterial({map: signTexture("REJECT")}), 1.42, 0.62, 1.62, false);
-  baySign.rotation.y = -Math.PI / 2;
+  apron(1.2, 0.4, 0.9, 0.7, 0xf0d7b0, 0.5);
+  addMesh(parent, new BoxGeometry(0.42, 0.62, 0.42), materials.panel, 1.2, 0.32, 0.38);
+  addMesh(parent, new BoxGeometry(0.5, 0.04, 0.5), materials.steel, 1.2, 0.64, 0.38);
+  const baySign = addMesh(parent, new PlaneGeometry(0.46, 0.1), new MeshBasicMaterial({map: signTexture("REJECT")}), 1.2, 0.5, 0.6, false);
   baySign.castShadow = false;
 
   const hatchDrum = buildDrum(materials, maps, maps.good);
@@ -597,7 +614,7 @@ function buildRoom(parent, materials, maps) {
   const bayDrum = buildDrum(materials, maps, maps.slot[3]);
   bayDrum.position.set(LAYOUT.bayDrop.x, LAYOUT.bayDrop.y, LAYOUT.bayDrop.z);
   bayDrum.scale.set(0.72, 0.72, 0.72);
-  bayDrum.rotation.y = -Math.PI / 2;
+  bayDrum.rotation.y = 0;
   bayDrum.visible = false;
   parent.add(bayDrum);
 
@@ -736,4 +753,139 @@ export function buildCleanroom() {
 
 export function zoneColor(tone) {
   return new Color(tone === "sign" ? 0xf0a202 : 0x14b8a6);
+}
+
+function hitsSolid(x, z, solid) {
+  return x >= solid.minX && x <= solid.maxX && z >= solid.minZ && z <= solid.maxZ;
+}
+
+export function blockedCenter(x, z, pad = CLEARANCE) {
+  if (x < -4.2 || x > 4.2 || z < 1.05 || z > 2.2) return true;
+  return SOLIDS.some(solid => hitsSolid(x, z, {
+    minX: solid.minX - pad, maxX: solid.maxX + pad,
+    minZ: solid.minZ - pad, maxZ: solid.maxZ + pad,
+  }));
+}
+
+function cellKey(ix, iz) {
+  return ix + "," + iz;
+}
+
+export function planCruise(from, to) {
+  const step = 0.28;
+  const x0 = -4.15;
+  const z0 = 1.08;
+  const nx = Math.ceil((4.15 - x0) / step);
+  const nz = Math.ceil((2.18 - z0) / step);
+  const toIndex = point => ({
+    ix: Math.max(0, Math.min(nx - 1, Math.round((point.x - x0) / step))),
+    iz: Math.max(0, Math.min(nz - 1, Math.round((point.z - z0) / step))),
+  });
+  const toPoint = (ix, iz) => ({x: x0 + ix * step, z: z0 + iz * step});
+  const start = toIndex(from);
+  const goal = toIndex(to);
+  const open = [{ix: start.ix, iz: start.iz, g: 0, f: 0}];
+  const seen = new Map();
+  const prev = new Map();
+  const heuristic = (ix, iz) => Math.hypot(ix - goal.ix, iz - goal.iz);
+  seen.set(cellKey(start.ix, start.iz), 0);
+  while (open.length) {
+    open.sort((a, b) => a.f - b.f);
+    const node = open.shift();
+    if (node.ix === goal.ix && node.iz === goal.iz) {
+      const path = [];
+      let cursor = cellKey(node.ix, node.iz);
+      while (cursor) {
+        const [ix, iz] = cursor.split(",").map(Number);
+        path.push(toPoint(ix, iz));
+        cursor = prev.get(cursor);
+      }
+      path.reverse();
+      path[0] = {x: from.x, z: from.z};
+      path[path.length - 1] = {x: to.x, z: to.z};
+      return path.filter((point, index) => index === 0 || Math.hypot(point.x - path[index - 1].x, point.z - path[index - 1].z) > 0.08);
+    }
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+      const ix = node.ix + dx;
+      const iz = node.iz + dz;
+      if (ix < 0 || iz < 0 || ix >= nx || iz >= nz) continue;
+      const point = toPoint(ix, iz);
+      if (blockedCenter(point.x, point.z)) continue;
+      if (dx !== 0 && dz !== 0 && (blockedCenter(toPoint(node.ix + dx, node.iz).x, toPoint(node.ix + dx, node.iz).z)
+        || blockedCenter(toPoint(node.ix, node.iz + dz).x, toPoint(node.ix, node.iz + dz).z))) continue;
+      const cost = node.g + Math.hypot(dx, dz);
+      const key = cellKey(ix, iz);
+      if (seen.has(key) && seen.get(key) <= cost) continue;
+      seen.set(key, cost);
+      prev.set(key, cellKey(node.ix, node.iz));
+      open.push({ix, iz, g: cost, f: cost + heuristic(ix, iz)});
+    }
+  }
+  return [from, to];
+}
+
+export function approachPoint(dest) {
+  const lane = LAYOUT.laneZ;
+  if (dest.z < 1.15) return {x: dest.x, z: lane};
+  return {x: dest.x, z: dest.z};
+}
+
+export function planRoute(from, dest) {
+  const depart = from.z < 1.2 ? {x: from.x, z: LAYOUT.laneZ} : {x: from.x, z: from.z};
+  const gate = approachPoint(dest);
+  const cruise = planCruise(depart, gate);
+  const path = [];
+  if (Math.hypot(depart.x - from.x, depart.z - from.z) > 0.05) path.push({x: from.x, z: from.z});
+  path.push(...cruise);
+  if (Math.hypot(dest.x - gate.x, dest.z - gate.z) > 0.08) path.push({x: dest.x, z: dest.z});
+  return path.filter((point, index) => index === 0 || Math.hypot(point.x - path[index - 1].x, point.z - path[index - 1].z) > 0.05);
+}
+
+export function footprintHits(x, z, yaw, solids = SOLIDS) {
+  const hits = [];
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
+  for (const solid of solids) {
+    const corners = [
+      [solid.minX, solid.minZ], [solid.maxX, solid.minZ],
+      [solid.maxX, solid.maxZ], [solid.minX, solid.maxZ],
+    ];
+    const robot = [
+      [FOOTPRINT.hx, FOOTPRINT.hz], [FOOTPRINT.hx, -FOOTPRINT.hz],
+      [-FOOTPRINT.hx, FOOTPRINT.hz], [-FOOTPRINT.hx, -FOOTPRINT.hz],
+    ].map(([lx, lz]) => [x + lx * c + lz * s, z - lx * s + lz * c]);
+    if (rectsOverlap(robot, corners)) hits.push(solid.id);
+  }
+  return hits;
+}
+
+function rectsOverlap(a, b) {
+  const axes = [];
+  const addAxes = poly => {
+    for (let i = 0; i < poly.length; i++) {
+      const p = poly[i];
+      const q = poly[(i + 1) % poly.length];
+      const edgeX = q[0] - p[0];
+      const edgeZ = q[1] - p[1];
+      const length = Math.hypot(edgeX, edgeZ) || 1;
+      axes.push([-edgeZ / length, edgeX / length]);
+    }
+  };
+  addAxes(a);
+  addAxes(b);
+  const project = (poly, axis) => {
+    let min = Infinity;
+    let max = -Infinity;
+    for (const point of poly) {
+      const value = point[0] * axis[0] + point[1] * axis[1];
+      min = Math.min(min, value);
+      max = Math.max(max, value);
+    }
+    return [min, max];
+  };
+  return axes.every(axis => {
+    const [amin, amax] = project(a, axis);
+    const [bmin, bmax] = project(b, axis);
+    return amax >= bmin && bmax >= amin;
+  });
 }

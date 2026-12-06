@@ -324,6 +324,11 @@
     }, ["Complete", "Contemporaneous"]);
     run.pending = freezeTree({
       type: "expired", role: "reviewer", meaning: "Exception reviewed by", reasons: [...expiryReasons],
+      suggested: {
+        reason: "EXPIRED_REJECT",
+        label: "AI-suggested · Expired material – reject and request replacement lot",
+        rationale: "Lot LOT-K1099 expired 2026-11-15; reject to quarantine and pick FEFO replacement LOT-K3302.",
+      },
     });
     run.status = "signature";
     run.exceptionCount += 1;
@@ -570,9 +575,11 @@
     if (reason === "OTHER" && !note) return fail("Describe the other reason before signing.");
     const pending = run.pending;
     const evidence = run.issues.at(-1);
+    const aiSuggested = pending.suggested && reason === pending.suggested.reason;
     append(userId, "Exception signed", {
       oldValue: evidence ? evidence.observed : pending.type,
-      newValue: "Quarantine the expired container and stage the replacement lot" + (note ? " · " + note : ""),
+      newValue: (aiSuggested ? "AI-suggested, human-confirmed · " : "Human-confirmed · ")
+        + "Quarantine the expired container and stage the replacement lot" + (note ? " · " + note : ""),
       reason, meaning, link: evidence ? evidence.entryId : "",
     }, ["Attributable", "Enduring", "Original"]);
     const open = run.exceptions.find(row => row.status === "Open");

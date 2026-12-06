@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#173a39">
   <title>MES x Robotics: Material Staging</title>
-  <meta name="description" content="An operator signs the staging order, then a mobile robot stages each lot. Prototype for illustration, not a validated system.">
+  <meta name="description" content="An operator signs the staging order, then a mobile robot stages each lot.">
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="floor.css">
@@ -31,7 +31,6 @@
       <a class="mast-link" href="#audit-section">Audit trail <span aria-hidden="true">↘</span></a>
     </div>
   </header>
-  <aside class="banner"><div><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg>Prototype for illustration, not a validated system</div></aside>
   <div id="alarm" class="alarm" role="alert" hidden>Human intervention required — expired material on the robot</div>
   <nav class="flow" aria-label="Staging flow">
     <ol id="flow-bar">
@@ -155,7 +154,8 @@
     <form id="signature-form">
       <div class="dialog-head"><span class="eyebrow">REVIEW BY EXCEPTION</span><button id="sig-close" type="button" aria-label="Close signature dialog">×</button></div>
       <h2 id="sig-title">Human intervention required</h2>
-      <p id="sig-hint">The third pick is expired. Demo credentials are already filled in. Choose why you are releasing the robot. The password is masked and discarded.</p>
+      <p id="sig-hint">The third pick is expired. The suggested reason is already selected. Review it and sign. Demo credentials are filled in. The password is masked and discarded.</p>
+      <p id="sig-suggestion" class="suggestion" hidden></p>
       <div id="sig-evidence" class="evidence" hidden></div>
       <label for="sig-user">Demo user ID</label>
       <input id="sig-user" required maxlength="40" autocomplete="off" autocapitalize="none" spellcheck="false" value="demo.reviewer">
