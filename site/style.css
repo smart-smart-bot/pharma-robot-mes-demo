@@ -182,6 +182,9 @@ dialog::backdrop { background: #112e2ac9; }
 #reason-list li { padding: .45rem .5rem; border-radius: 4px; cursor: pointer; }
 #reason-list li[aria-selected="true"], #reason-list li:hover { background: #e7f3ee; }
 #sign-submit:disabled { opacity: .45; }
+#release-form { margin-top: .8rem; padding-top: .2rem; }
+#release-form .primary { margin-top: .85rem; width: 100%; }
+#release-meaning { font-weight: 650; }
 #story-body h3 { margin: .7rem 0 .2rem; font-size: .92rem; }
 @media (max-width: 520px) {
   .telemetry { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: .45rem; }

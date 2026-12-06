@@ -8,14 +8,19 @@ import {
 export const LAYOUT = {
   slotX: {1: -3.16, 2: -2.38, 3: -3.9, 4: -2.72},
   rackZ: 0.42,
+  rackStopZ: {1: 0.04, 2: 0.04, 3: 0.04, 4: -0.22},
   rackYaw: Math.PI,
   drumZ: -1.3,
   drumY: 0.74,
   upperDrumY: 1.52,
+  corridorZ: 1.62,
   corridor: {x: 0.12, z: 1.62, yaw: Math.PI / 2},
-  airlock: {x: 2.62, z: 0.12, yaw: Math.PI},
+  dock: {x: -1.25, z: 1.58, yaw: Math.PI / 2},
+  airlock: {x: 2.62, z: 0.55, yaw: Math.PI},
+  quarantine: {x: 0.55, z: 1.62, yaw: Math.PI / 2},
   hatch: {x: 2.62, y: 0.98, z: -0.46},
   boothDrum: {x: 2.72, y: 0.86, z: -1.42},
+  bayDrop: {x: 1.48, y: 0.86, z: 1.62},
 };
 
 // Nine n/w symbols, bar first. Values used by the batch labels match Code 39.
@@ -64,25 +69,75 @@ function makeTexture(width, height, paint) {
   return texture;
 }
 
-function labelTexture({lot, title, titleColor, band}) {
-  return makeTexture(512, 288, (ctx, w, h) => {
+function paintMatrix(ctx, seedText, x, y, size) {
+  const n = 16;
+  const cell = size / n;
+  let seed = 2166136261;
+  for (const ch of seedText) seed = Math.imul(seed ^ ch.charCodeAt(0), 16777619);
+  const rand = () => ((seed = Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+  ctx.fillStyle = "#142226";
+  ctx.fillRect(x - 6, y - 6, size + 12, size + 12);
+  ctx.fillStyle = "#f7f4ea";
+  ctx.fillRect(x, y, size, size);
+  ctx.fillStyle = "#142226";
+  const finder = (row, col) => {
+    const rr = row < 6 ? row : row >= n - 6 ? row - (n - 6) : -1;
+    const cc = col < 6 ? col : col >= n - 6 ? col - (n - 6) : -1;
+    if (rr < 0 || cc < 0) return false;
+    if (row >= n - 6 && col >= n - 6) return false;
+    return rr === 0 || rr === 5 || cc === 0 || cc === 5 || (rr >= 2 && rr <= 3 && cc >= 2 && cc <= 3);
+  };
+  for (let row = 0; row < n; row++) {
+    for (let col = 0; col < n; col++) {
+      const on = finder(row, col) || (!(row < 6 && col < 6) && !(row < 6 && col >= n - 6) && !(row >= n - 6 && col < 6) && rand() > 0.46);
+      if (on) ctx.fillRect(x + col * cell, y + row * cell, cell + 0.5, cell + 0.5);
+    }
+  }
+}
+
+function labelTexture({lot, title, titleColor, band, expiry = "2028-04-30"}) {
+  const compact = expiry.replaceAll("-", "").slice(2);
+  return makeTexture(512, 320, (ctx, w, h) => {
     ctx.fillStyle = "#f7f4ea";
     ctx.fillRect(0, 0, w, h);
     ctx.fillStyle = band;
-    ctx.fillRect(0, 0, w, 52);
+    ctx.fillRect(0, 0, w, 48);
     ctx.fillStyle = titleColor;
     ctx.font = "700 28px Arial, sans-serif";
-    ctx.fillText(title, 18, 36);
+    ctx.fillText(title, 16, 34);
     ctx.fillStyle = "#17343a";
-    ctx.font = "700 46px Arial, sans-serif";
-    ctx.fillText(lot, 18, 112);
-    ctx.font = "600 22px Arial, sans-serif";
+    ctx.font = "700 42px Arial, sans-serif";
+    ctx.fillText(lot, 16, 100);
+    ctx.font = "700 26px Arial, sans-serif";
     ctx.fillStyle = "#3d5552";
-    ctx.fillText("API-X powder   2.00 kg", 18, 148);
-    paintBarcode(ctx, lot, 18, 176, 78);
+    ctx.fillText("EXP " + expiry, 16, 138);
+    ctx.font = "600 18px Arial, sans-serif";
+    ctx.fillText("(10) " + lot, 16, 176);
+    ctx.fillText("(17) " + compact, 16, 202);
+    paintMatrix(ctx, lot + expiry, 330, 64, 150);
+    paintBarcode(ctx, lot, 16, 220, 62);
     ctx.fillStyle = "#5c706c";
     ctx.font = "600 16px Arial, sans-serif";
-    ctx.fillText("FICTIONAL LOT", 18, 274);
+    ctx.fillText("FICTIONAL LOT", 16, 304);
+  });
+}
+
+function plateTexture(id) {
+  return makeTexture(512, 256, (ctx, w, h) => {
+    ctx.fillStyle = "#f4f1e4";
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = "#14383a";
+    ctx.fillRect(0, 0, w, 46);
+    ctx.fillStyle = "#f4fffb";
+    ctx.font = "700 26px Arial, sans-serif";
+    ctx.fillText("LOCATION", 16, 32);
+    ctx.fillStyle = "#17343a";
+    ctx.font = "700 58px Arial, sans-serif";
+    ctx.fillText(id, 16, 118);
+    paintMatrix(ctx, id, 330, 62, 160);
+    ctx.fillStyle = "#5c706c";
+    ctx.font = "600 18px Arial, sans-serif";
+    ctx.fillText("FICTIONAL ID", 16, 230);
   });
 }
 
@@ -259,7 +314,7 @@ function buildDrum(materials, maps, lotMap) {
   addMesh(drum, new CylinderGeometry(0.232, 0.232, 0.05, 24), materials.accent, 0, 0.24, 0);
   addMesh(drum, new CylinderGeometry(0.232, 0.232, 0.04, 24), materials.steel, 0, -0.24, 0);
   addMesh(drum, new CylinderGeometry(0.2, 0.2, 0.035, 20), materials.lid, 0, 0.28, 0);
-  const label = addMesh(drum, new PlaneGeometry(0.34, 0.2), materials.label.clone(), 0, 0.02, 0.236, false);
+  const label = addMesh(drum, new PlaneGeometry(0.38, 0.24), materials.label.clone(), 0, 0.02, 0.236, false);
   label.material.map = lotMap;
   label.castShadow = false;
   drum.userData.body = body;
@@ -305,12 +360,12 @@ function buildArm(parent, materials) {
   const fingerL = addMesh(j6, fingerGeo, materials.shell, -0.045, 0, 0.14);
   const fingerR = addMesh(j6, fingerGeo, materials.shell, 0.045, 0, 0.14);
   const cameraMount = new Group();
-  cameraMount.position.set(0, 0.045, 0.02);
+  cameraMount.position.set(0, 0.07, 0.02);
   j6.add(cameraMount);
   addMesh(cameraMount, new BoxGeometry(0.045, 0.03, 0.04), materials.lensBody, 0, 0, 0, false);
   addMesh(cameraMount, new CylinderGeometry(0.012, 0.012, 0.012, 12), materials.lens, 0, 0, 0.024, false)
     .rotation.x = Math.PI / 2;
-  return {j1, j2, j3, j4, j5, j6, fingerL, fingerR, grip: j6};
+  return {j1, j2, j3, j4, j5, j6, fingerL, fingerR, grip: j6, cameraMount};
 }
 
 function buildRobot(materials, maps) {
@@ -369,12 +424,17 @@ function buildRobot(materials, maps) {
   shadowDisc.castShadow = false;
   robot.add(shadowDisc);
   const perception = new Group();
-  perception.position.set(-0.34, 1.05, -0.05);
+  perception.position.set(0, 0.82, 0.58);
   robot.add(perception);
-  addMesh(robot, new CylinderGeometry(0.025, 0.032, 0.78, 12), materials.joint, -0.34, 0.68, -0.05);
+  addMesh(robot, new CylinderGeometry(0.02, 0.026, 0.36, 12), materials.joint, 0, 0.62, 0.58);
   addMesh(perception, new BoxGeometry(0.08, 0.05, 0.06), materials.lensBody, 0, 0, 0, false);
   addMesh(perception, new CylinderGeometry(0.018, 0.018, 0.015, 12), materials.lens, 0, 0, 0.04, false).rotation.x = Math.PI / 2;
-  return {robot, wheels, arm, carried, lamp, glow, ring, clock, perception};
+  const lidar = new Group();
+  lidar.position.set(0.16, 0.47, -0.2);
+  robot.add(lidar);
+  addMesh(lidar, new CylinderGeometry(0.055, 0.055, 0.035, 18), materials.joint, 0, 0, 0, false);
+  const lidarSpin = addMesh(lidar, new BoxGeometry(0.1, 0.012, 0.018), materials.lens, 0, 0.024, 0, false);
+  return {robot, wheels, arm, carried, lamp, glow, ring, clock, perception, lidarSpin};
 }
 
 function ConeGeometrySafe() {
@@ -436,6 +496,21 @@ function buildRoom(parent, materials, maps) {
   }
   const rackSign = addMesh(parent, new PlaneGeometry(1.15, 0.22), new MeshBasicMaterial({map: maps.rack}), -3.08, 2.08, -0.96, false);
   rackSign.castShadow = false;
+  const plates = {};
+  const addPlate = (id, x, y, z, rotY) => {
+    const mesh = new Mesh(new PlaneGeometry(0.36, 0.18), new MeshBasicMaterial({map: maps.plates[id]}));
+    mesh.position.set(x, y, z);
+    mesh.rotation.y = rotY;
+    mesh.castShadow = false;
+    parent.add(mesh);
+    plates[id] = mesh;
+  };
+  addPlate("WH-A-01", LAYOUT.slotX[1] + 0.34, 0.52, -1.02, 0);
+  addPlate("WH-A-02", LAYOUT.slotX[2] + 0.34, 0.52, -1.02, 0);
+  addPlate("WH-A-03", LAYOUT.slotX[3] - 0.34, 0.52, -1.02, 0);
+  addPlate("WH-A-04", LAYOUT.slotX[4] + 0.34, 1.22, -1.08, 0);
+  addPlate("STG-PT-01", 2.62, 1.12, -0.4, 0);
+  addPlate("QTN-01", 1.42, 1.05, 1.62, -Math.PI / 2);
 
   const drums = {};
   const spots = [
@@ -501,6 +576,14 @@ function buildRoom(parent, materials, maps) {
   const screen = addMesh(parent, new PlaneGeometry(0.28, 0.14), new MeshBasicMaterial({map: maps.screen}), 3.55, 0.98, -1.35, false);
   addMesh(parent, new BoxGeometry(0.7, 0.9, 0.4), materials.panel, 3.9, 0.9, -2.15);
 
+  // Reject bay: a marked stand beside the corridor, not a diagonal shortcut.
+  apron(1.55, 1.62, 1.2, 0.9, 0xf0d7b0, 0.5);
+  addMesh(parent, new BoxGeometry(0.42, 0.72, 0.42), materials.panel, 1.55, 0.36, 1.62);
+  addMesh(parent, new BoxGeometry(0.5, 0.04, 0.5), materials.steel, 1.55, 0.74, 1.62);
+  const baySign = addMesh(parent, new PlaneGeometry(0.46, 0.1), new MeshBasicMaterial({map: signTexture("REJECT")}), 1.42, 0.62, 1.62, false);
+  baySign.rotation.y = -Math.PI / 2;
+  baySign.castShadow = false;
+
   const hatchDrum = buildDrum(materials, maps, maps.good);
   hatchDrum.position.set(LAYOUT.hatch.x, 0.98, -0.24);
   hatchDrum.scale.set(0.78, 0.78, 0.78);
@@ -511,6 +594,12 @@ function buildRoom(parent, materials, maps) {
   boothDrum.scale.set(0.78, 0.78, 0.78);
   boothDrum.visible = false;
   parent.add(boothDrum);
+  const bayDrum = buildDrum(materials, maps, maps.slot[3]);
+  bayDrum.position.set(LAYOUT.bayDrop.x, LAYOUT.bayDrop.y, LAYOUT.bayDrop.z);
+  bayDrum.scale.set(0.72, 0.72, 0.72);
+  bayDrum.rotation.y = -Math.PI / 2;
+  bayDrum.visible = false;
+  parent.add(bayDrum);
 
   const wrong = new Group();
   const barGeo = new BoxGeometry(0.64, 0.075, 0.03);
@@ -543,7 +632,7 @@ function buildRoom(parent, materials, maps) {
   zones.booth.position.set(3.05, 0, -1.5);
   for (const zone of Object.values(zones)) parent.add(zone);
 
-  return {drums, wrong, flag, hatchDrum, boothDrum, screen, hatchLamp, doorLamp, zones};
+  return {drums, wrong, flag, hatchDrum, boothDrum, bayDrum, plates, screen, hatchLamp, doorLamp, zones};
 }
 
 export function buildCleanroom() {
@@ -554,10 +643,10 @@ export function buildCleanroom() {
     wrong: labelTexture({lot: "LOT-B2411", title: "HOLD  NOT FEFO", titleColor: "#fff1ef", band: "#a32018"}),
     newerHold: labelTexture({lot: "LOT-B2411", title: "HOLD  NOT FEFO", titleColor: "#fff1ef", band: "#a32018"}),
     slot: {
-      1: labelTexture({lot: "LOT-M1044", title: "FEFO", titleColor: "#e7fff6", band: "#0e6e62"}),
-      2: labelTexture({lot: "LOT-B2208", title: "FEFO", titleColor: "#e7fff6", band: "#0e6e62"}),
-      3: labelTexture({lot: "LOT-K1099", title: "EXPIRED", titleColor: "#fff1ef", band: "#a32018"}),
-      4: labelTexture({lot: "LOT-K3302", title: "FEFO", titleColor: "#e7fff6", band: "#0e6e62"}),
+      1: labelTexture({lot: "LOT-M1044", title: "FEFO", titleColor: "#e7fff6", band: "#0e6e62", expiry: "2028-04-30"}),
+      2: labelTexture({lot: "LOT-B2208", title: "FEFO", titleColor: "#e7fff6", band: "#0e6e62", expiry: "2027-11-30"}),
+      3: labelTexture({lot: "LOT-K1099", title: "EXPIRED", titleColor: "#fff1ef", band: "#a32018", expiry: "2026-11-15"}),
+      4: labelTexture({lot: "LOT-K3302", title: "FEFO", titleColor: "#e7fff6", band: "#0e6e62", expiry: "2028-01-15"}),
     },
     expiredA: labelTexture({lot: "LOT-A1234", title: "EXPIRED", titleColor: "#fff6e8", band: "#a15b00"}),
     expiredE: labelTexture({lot: "LOT-E1379", title: "EXPIRED", titleColor: "#fff6e8", band: "#a15b00"}),
@@ -572,6 +661,14 @@ export function buildCleanroom() {
     screen: screenTexture("STAGED", "PREP ROOM"),
     clock: clockTexture(),
     flag: expiredFlagTexture(),
+    plates: {
+      "WH-A-01": plateTexture("WH-A-01"),
+      "WH-A-02": plateTexture("WH-A-02"),
+      "WH-A-03": plateTexture("WH-A-03"),
+      "WH-A-04": plateTexture("WH-A-04"),
+      "STG-PT-01": plateTexture("STG-PT-01"),
+      "QTN-01": plateTexture("QTN-01"),
+    },
   };
   const materials = {
     shell: finish(0xf3f6f4, 0.34, 0.08),
@@ -605,8 +702,9 @@ export function buildCleanroom() {
   const room = buildRoom(root, materials, maps);
   const robot = buildRobot(materials, maps);
   root.add(robot.robot);
-  robot.robot.position.set(LAYOUT.slotX[1], 0, LAYOUT.rackZ);
-  robot.robot.rotation.y = LAYOUT.rackYaw;
+  robot.robot.position.set(LAYOUT.dock.x, 0, LAYOUT.dock.z);
+  robot.robot.rotation.order = "YXZ";
+  robot.robot.rotation.y = LAYOUT.dock.yaw;
 
   const beam = new Mesh(new CylinderGeometry(0.012, 0.012, 1, 8), new MeshBasicMaterial({
     color: 0x7ef0d2, transparent: true, opacity: 0.85, depthWrite: false,
@@ -624,7 +722,14 @@ export function buildCleanroom() {
     root, maps, materials, beam, beamGlow, ...room, ...robot,
     labelAnchor(slot) {
       const drum = room.drums[slot] || room.drums[1];
-      return drum.localToWorld(drum.position.clone().set(0, 0.02, 0.28));
+      return drum.localToWorld(drum.position.clone().set(0, 0.02, 0.25));
+    },
+    locationAnchor(id) {
+      const plate = room.plates[id] || room.plates["STG-PT-01"];
+      const point = plate.position.clone();
+      point.z += Math.cos(plate.rotation.y) * 0.02;
+      point.x += Math.sin(plate.rotation.y) * 0.02;
+      return point;
     },
   };
 }

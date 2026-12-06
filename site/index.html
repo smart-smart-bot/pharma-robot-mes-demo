@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#173a39">
-  <title>Lights-Out Material Staging: MES x Robotics</title>
-  <meta name="description" content="From schedule to batch-ready, no human in the loop until it matters. Prototype for illustration, not a validated system.">
+  <title>MES x Robotics: Material Staging</title>
+  <meta name="description" content="An operator signs the staging order, then a mobile robot stages each lot. Prototype for illustration, not a validated system.">
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="floor.css">
@@ -27,7 +27,7 @@
     <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-11v2"/></symbol>
   </svg>
   <header class="masthead">
-    <div class="masthead-inner"><div class="wordmark"><span class="mark"><svg class="icon"><use href="#i-route"/></svg></span> Lights-Out Material Staging: MES x Robotics</div>
+    <div class="masthead-inner"><div class="wordmark"><span class="mark"><svg class="icon"><use href="#i-route"/></svg></span> MES x Robotics: Material Staging</div>
       <a class="mast-link" href="#audit-section">Audit trail <span aria-hidden="true">↘</span></a>
     </div>
   </header>
@@ -46,8 +46,8 @@
     <div class="intro">
       <div>
         <div class="intro-meta"><span class="mono">BATCH B-001</span><span class="status" id="run-status">Scheduling</span></div>
-        <h1>Lights-Out Material Staging: MES x Robotics</h1>
-        <p>From schedule to batch-ready, no human in the loop until it matters.</p>
+        <h1>MES x Robotics: Material Staging</h1>
+        <p>An operator reviews the pick list and signs to release the staging order. A mobile robot then stages each lot.</p>
       </div>
       <div class="utilities">
         <a class="mobile-controls" href="#mes-panel">Staging controls <span aria-hidden="true">↓</span></a>
@@ -74,6 +74,7 @@
                 <button id="cam-orbit" type="button" aria-pressed="true">Orbit</button>
                 <button id="cam-follow" type="button" aria-pressed="false" aria-label="Follow robot">Follow</button>
                 <button id="cam-shoulder" type="button" aria-pressed="false" aria-label="Over the shoulder">Shoulder</button>
+                <button id="cam-eye" type="button" aria-pressed="false" aria-label="Robot eye">Eye</button>
               </div>
             </div>
             <p id="floor-view-note" role="status">The 3D room needs a web server. Use the 2D plan below to play the batch.</p>
@@ -123,6 +124,17 @@
             <p id="step-description">A week of line time is open. Run the scheduler.</p>
             <div id="story-body"></div>
             <p id="interaction-error" class="form-error" role="alert" hidden></p>
+            <form id="release-form" hidden>
+              <p class="story-note">Demo signature, already filled in. The password is masked and discarded.</p>
+              <label for="release-user">Demo user ID</label>
+              <input id="release-user" required maxlength="40" autocomplete="off" autocapitalize="none" spellcheck="false" value="demo.reviewer">
+              <label for="release-password">Demo password</label>
+              <input id="release-password" type="password" required autocomplete="off" value="demo-only">
+              <label for="release-meaning">Meaning of signature</label>
+              <input id="release-meaning" readonly value="Staging order released">
+              <p id="release-error" class="form-error" role="alert" hidden></p>
+              <button id="release-staging" class="primary" type="submit">Release staging order</button>
+            </form>
           </div>
           <p id="material-result" role="status" class="sr"></p>
         </div>

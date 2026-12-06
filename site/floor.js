@@ -58,7 +58,29 @@
   let lastSequence = 0;
   let lastMessage = "";
   let motion = null;
+  let moving = false;
   let activePulses = [];
+  const PX_PER_M = 90;
+
+  function route(from, to) {
+    const spine = points.corridor.y;
+    const onSpine = point => Math.abs(point.y - spine) < 22;
+    const pts = [{x: from.x, y: from.y}];
+    const push = point => {
+      const last = pts[pts.length - 1];
+      if (Math.hypot(point.x - last.x, point.y - last.y) > 4) pts.push(point);
+    };
+    if (!onSpine(from)) push({x: from.x, y: spine});
+    if (!onSpine(to)) {
+      push({x: to.x, y: spine});
+      push(to);
+    } else push(to);
+    return pts;
+  }
+
+  window.plantMotionSettled = function plantMotionSettled() {
+    return !moving;
+  };
 
   function targetPoint(event) {
     if (event.position === "rack") return {x: slotX[event.slot] || slotX[1], y: 110};
@@ -69,20 +91,83 @@
     const robot = svg.querySelector("#pf-robot");
     if (motion) cancelAnimationFrame(motion);
     motion = null;
-    const place = point => robot.setAttribute("transform", "translate(" + point.x + " " + point.y + ")");
+    const place = (point, heading) => {
+      const turn = heading === undefined ? "" : " rotate(" + heading.toFixed(1) + ")";
+      robot.setAttribute("transform", "translate(" + point.x + " " + point.y + ")" + turn);
+    };
     if (!from || reduced) {
+      moving = false;
       place(to);
       return;
     }
-    const started = performance.now();
-    function frame(now) {
-      const ratio = Math.min((now - started) / 700, 1);
-      const eased = ratio * ratio * (3 - 2 * ratio);
-      place({x: from.x + (to.x - from.x) * eased, y: from.y + (to.y - from.y) * eased});
-      if (ratio < 1) motion = requestAnimationFrame(frame);
-      else motion = null;
+    const pointsOnPath = route(from, to);
+    let heading = 0;
+    let seg = 0;
+    let along = 0;
+    let turning = 0;
+    let turnFrom = 0;
+    let turnTo = 0;
+    let speed = 0;
+    const cruise = 0.8 * PX_PER_M;
+    const accel = 0.4 * PX_PER_M;
+    let last = performance.now();
+    moving = true;
+    function segmentLength(index) {
+      const a = pointsOnPath[index];
+      const b = pointsOnPath[index + 1];
+      return Math.hypot(b.x - a.x, b.y - a.y);
     }
-    frame(started);
+    function frame(now) {
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      if (turning > 0) {
+        turning = Math.max(0, turning - dt);
+        const ratio = turning === 0 ? 1 : 1 - turning / Math.max(0.001, turnFrom);
+        heading = turnTo;
+        const start = pointsOnPath[seg];
+        place(start, heading);
+        motion = requestAnimationFrame(frame);
+        return;
+      }
+      if (seg >= pointsOnPath.length - 1) {
+        moving = false;
+        motion = null;
+        place(pointsOnPath[pointsOnPath.length - 1], heading);
+        return;
+      }
+      const length = segmentLength(seg);
+      const remain = length - along;
+      const finalSeg = seg === pointsOnPath.length - 2;
+      const cap = finalSeg && remain < 0.6 * PX_PER_M ? 0.35 * PX_PER_M : cruise;
+      const stopDist = speed * speed / (2 * accel);
+      const desired = remain <= stopDist ? 0 : cap;
+      speed += Math.max(-accel * dt, Math.min(accel * dt, desired - speed));
+      const step = Math.min(remain, Math.max(0, speed) * dt);
+      along += step;
+      const a = pointsOnPath[seg];
+      const b = pointsOnPath[seg + 1];
+      const ratio = length ? along / length : 1;
+      const point = {x: a.x + (b.x - a.x) * ratio, y: a.y + (b.y - a.y) * ratio};
+      heading = Math.atan2(b.x - a.x, b.y - a.y) * 180 / Math.PI;
+      place(point, heading);
+      if (along >= length - 0.5) {
+        seg += 1;
+        along = 0;
+        speed = 0;
+        if (seg < pointsOnPath.length - 1) {
+          const c = pointsOnPath[seg + 1];
+          const nextHeading = Math.atan2(c.x - b.x, c.y - b.y) * 180 / Math.PI;
+          let delta = nextHeading - heading;
+          while (delta > 180) delta -= 360;
+          while (delta < -180) delta += 360;
+          turning = Math.abs(delta) / 40;
+          turnFrom = turning;
+          turnTo = nextHeading;
+        }
+      }
+      motion = requestAnimationFrame(frame);
+    }
+    frame(last);
   }
 
   function isTransmission(entry) {

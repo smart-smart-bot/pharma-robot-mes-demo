@@ -31,6 +31,7 @@
       staged: [], trips: 0, issues: [], exceptions: [], pending: null, usedFaults: [],
       audit: [], pose: pose("dock", 1, "idle", "shelf", "", []),
       checksPassed: 0, storyChecks: 0, storyExceptions: 0, exceptionCount: 0,
+      dwell: "show", bayFull: false,
     };
   }
 
@@ -40,6 +41,9 @@
       highlight: extra.highlight || "", tone: extra.tone || "verify",
       wrongSlot: extra.wrongSlot || 0, expiredSlot: extra.expiredSlot || 0,
       expiredKind: extra.expiredKind || "", subjectSlot: extra.subjectSlot || slot,
+      locationId: extra.locationId || "",
+      stagedCount: extra.stagedCount || 0,
+      bayFull: Boolean(extra.bayFull),
     };
   }
 
@@ -81,6 +85,8 @@
   }
 
   function setPose(next) {
+    next.stagedCount = run.staged.length;
+    next.bayFull = Boolean(run.bayFull);
     run.pose = next;
   }
 
@@ -99,7 +105,8 @@
       newValue: "B-001 · Tue 08:00 · Line 1 · Product X drug substance · 200 L",
       protocol: "MES",
     }, ["Attributable", "Legible"]);
-    run.summary = "The optimiser proposes Batch B-001 on Tuesday at 08:00, Line 1. Continue to create the process order.";
+    run.dwell = "show";
+    run.summary = "The optimiser proposes Batch B-001 on Tuesday at 08:00, Line 1. The staging order is not released yet.";
   }
 
   function releaseOrder() {
@@ -120,7 +127,8 @@
       newValue: "PO-44021 status Released",
       protocol: "MES",
     }, ["Attributable", "Contemporaneous"]);
-    run.summary = "ERP released process order PO-44021. Send it to MES.";
+    run.dwell = "show";
+    run.summary = "ERP created process order PO-44021 and set it to Released. MES still has to accept it.";
   }
 
   function receiveOrder() {
@@ -155,12 +163,14 @@
       newValue: run.batchStatus,
       protocol: "MES",
     }, ["Consistent", "Complete"]);
+    run.dwell = "mes";
     run.summary = "MES created the batch from the locked recipe. Materials are not staged, so the batch cannot start.";
   }
 
   function preflight() {
     run.stage = "robot";
-    run.beat = "preflight";
+    run.beat = "awaitRelease";
+    run.dwell = "show";
     setPose(pose("dock", 1, "idle", "shelf", "", [], {highlight: "booth"}));
     append("MES-01", "Prep room check passed", {
       newValue: "Prep room clean and cleared",
@@ -170,15 +180,53 @@
       newValue: robot + " · charge 86% · no faults · maintenance clear",
       protocol: "MQTT", outcome: "pass",
     }, ["Attributable", "Complete"]);
+    run.pending = freezeTree({
+      type: "release",
+      meaning: "Staging order released",
+    });
+    run.status = "release";
+    run.summary = "Prep room and " + robot + " are clear. Review the pick list and release the staging order. No mission has been sent.";
+  }
+
+  function releaseStaging(input = {}) {
+    if (!run.pending || run.pending.type !== "release") return fail("There is no staging order to release.");
+    const {userId, password, meaning} = input;
+    if (userId !== reviewer) return fail("Use the demo reviewer id already filled in.");
+    if (typeof password !== "string" || !password.length) return fail("The demo password is already filled in.");
+    if (meaning !== run.pending.meaning) return fail("Confirm the signature meaning.");
+    append(userId, "Staging order released", {
+      newValue: "B-001 staging order released",
+      meaning: "Staging order released",
+      protocol: "MES",
+    }, ["Attributable", "Contemporaneous", "Original"]);
+    run.pending = null;
+    run.status = "active";
+    run.dwell = "dispatch";
+    run.summary = "Staging order released by " + userId + ". MES can send the mission.";
+    return change();
+  }
+
+  function dispatch() {
+    run.stage = "robot";
+    run.beat = "dispatch";
+    run.dwell = "dispatch";
+    setPose(pose("dock", 1, "idle", "shelf", "", [], {highlight: "booth"}));
     append("MES-01", "Mission sent to fleet", {
       newValue: "Stage 3 materials to the prep-room pass-through · " + robot,
       protocol: "VDA 5050-style order / MQTT",
     }, ["Original", "Consistent"]);
+    run.summary = "MES sent one staging mission for all three materials. The robot has not moved yet.";
+  }
+
+  function acknowledge() {
+    run.beat = "ack";
+    run.dwell = "ack";
+    setPose(pose("dock", 1, "idle", "shelf", "", [], {}));
     append(robot, "Mission acknowledged", {
-      newValue: "B-001 staging mission",
+      newValue: "B-001 staging mission · order accepted",
       protocol: "MQTT",
     }, ["Attributable", "Contemporaneous"]);
-    run.summary = "Prep room and " + robot + " are clear. The fleet manager has the mission. Start the first trip.";
+    run.summary = robot + " acknowledged the order. It may move now.";
   }
 
   function approach(index, scanned) {
@@ -187,13 +235,14 @@
     const lot = scanned ? scanned.lot : item.lot;
     run.beat = "approach-" + item.id + (scanned ? "-expired" : "");
     run.stage = "robot";
+    run.dwell = "align";
     run.activeTrip = index + 1;
-    setPose(pose("rack", slot, "approach", "shelf", lot, [], {subjectSlot: slot, highlight: "rack"}));
+    setPose(pose("rack", slot, "approach", "shelf", lot, [], {subjectSlot: slot, highlight: "rack", locationId: "WH-A-0" + slot}));
     append(robot, "Driving to warehouse rack", {
-      newValue: item.name + " · rack slot " + slot,
+      newValue: item.name + " · WH-A-0" + slot,
       protocol: "MQTT",
     }, ["Contemporaneous", "Attributable"]);
-    run.summary = robot + " is driving to the warehouse rack for " + item.name + ".";
+    run.summary = robot + " is driving the corridor to the warehouse rack for " + item.name + ".";
   }
 
   function logPass(item, scanned) {
@@ -227,8 +276,9 @@
     const scanned = {lot: item.lot, expiry: item.expiry, slot: item.slot};
     run.beat = "scan-" + item.id;
     run.stage = "robot";
+    run.dwell = "scan";
     setPose(pose("rack", scanned.slot, "scan", "shelf", scanned.lot, [], {
-      subjectSlot: scanned.slot, highlight: "rack",
+      subjectSlot: scanned.slot, highlight: "rack", locationId: "WH-A-0" + scanned.slot,
     }));
     logPass(item, scanned);
     run.summary = "Scan of " + scanned.lot + " passed identity, QC release, expiry and FEFO.";
@@ -239,6 +289,7 @@
     const scanned = item.expired;
     run.beat = "scan-kit-expired";
     run.stage = "robot";
+    run.dwell = "scan";
     run.activeTrip = 3;
     setPose(pose("rack", scanned.slot, "scan", "shelf", scanned.lot, ["expired"], {
       subjectSlot: scanned.slot, highlight: "rack", tone: "sign",
@@ -282,7 +333,8 @@
   function pick(index) {
     const item = material(index);
     run.beat = "pick-" + item.id;
-    setPose(pose("rack", item.slot, "carry", "gripper", item.lot, [], {subjectSlot: item.slot, highlight: "rack"}));
+    run.dwell = "gap";
+    setPose(pose("rack", item.slot, "pick", "gripper", item.lot, [], {subjectSlot: item.slot, highlight: "rack"}));
     append(robot, "Container picked", {
       newValue: item.lot + " · " + item.pack + " · slot " + item.slot,
       protocol: "OPC UA",
@@ -293,18 +345,61 @@
   function drive(index) {
     const item = material(index);
     run.beat = "drive-" + item.id;
-    setPose(pose("corridor", item.slot, "drive", "gripper", item.lot, [], {subjectSlot: item.slot, highlight: "corridor"}));
-    append(robot, "Corridor entered", {
-      oldValue: "Warehouse rack slot " + item.slot, newValue: "Corridor",
+    run.dwell = "align";
+    setPose(pose("airlock", item.slot, "drive", "gripper", item.lot, [], {
+      subjectSlot: item.slot, highlight: "corridor", locationId: "STG-PT-01",
+    }));
+    append(robot, "Driving to pass-through", {
+      oldValue: "Warehouse rack slot " + item.slot,
+      newValue: "Corridor, then prep-room pass-through",
       protocol: "MQTT",
     }, ["Contemporaneous", "Attributable"]);
-    run.summary = robot + " is in the corridor with " + item.name + ".";
+    run.summary = robot + " is carrying " + item.name + " along the corridor to the pass-through.";
+  }
+
+  function scanStaging(index) {
+    const item = material(index);
+    run.beat = "locate-" + item.id;
+    run.dwell = "location";
+    setPose(pose("airlock", item.slot, "scanLocation", "gripper", item.lot, [], {
+      subjectSlot: item.slot, highlight: "airlock", locationId: "STG-PT-01",
+    }));
+    const image = "FRAME-" + String(run.audit.length + 1).padStart(3, "0");
+    const scan = append(robot, "Location ID scanned", {
+      newValue: "STG-PT-01 · " + image,
+      protocol: "OPC UA",
+    }, ["Original", "Contemporaneous"]);
+    append("MES-01", "Destination check passed", {
+      newValue: "STG-PT-01 matches the prep-room pass-through",
+      link: scan.id, protocol: "MES", outcome: "pass",
+    }, ["Accurate", "Consistent"]);
+    run.summary = "Staging location STG-PT-01 matches the mission.";
+  }
+
+  function rescan(index) {
+    const item = material(index);
+    run.beat = "rescan-" + item.id;
+    run.dwell = "brief";
+    setPose(pose("airlock", item.slot, "rescan", "gripper", item.lot, [], {
+      subjectSlot: item.slot, highlight: "airlock", locationId: "STG-PT-01",
+    }));
+    const image = "FRAME-" + String(run.audit.length + 1).padStart(3, "0");
+    append(robot, "Label scanned", {
+      newValue: item.lot + " · " + image + " · held container",
+      protocol: "OPC UA",
+    }, ["Original", "Contemporaneous"]);
+    run.summary = "The held container still reads " + item.lot + ".";
   }
 
   function deliver(index) {
     const item = material(index);
+    run.staged = [...run.staged, item.id];
+    run.trips = run.staged.length;
     run.beat = "deliver-" + item.id;
-    setPose(pose("airlock", item.slot, "place", "hatch", item.lot, [], {subjectSlot: item.slot, highlight: "airlock"}));
+    run.dwell = "gap";
+    setPose(pose("airlock", item.slot, "place", "gripper", item.lot, [], {
+      subjectSlot: item.slot, highlight: "airlock", locationId: "STG-PT-01",
+    }));
     const placed = append(robot, "Placed at pass-through", {
       newValue: item.lot + " · prep-room pass-through",
       protocol: "OPC UA",
@@ -315,45 +410,98 @@
       link: placed.id, protocol: "MES",
     }, ["Complete", "Available"]);
     run.pickList = run.pickList.map(row => row.lot === item.lot ? {...row, state: "Staged"} : row);
-    run.staged = [...run.staged, item.id];
     run.summary = item.name + " is staged at the prep-room pass-through.";
   }
 
-  function home(index) {
-    const item = material(index);
-    run.beat = "home-" + item.id;
-    run.trips += 1;
-    setPose(pose("dock", 1, "idle", "shelf", "", [], {}));
-    append(robot, "Returned to dock", {
-      newValue: "Fleet dock · trip " + run.trips + " of 3",
-      protocol: "MQTT",
-    }, ["Contemporaneous"]);
-    append("MES-01", "Round trip completed", {
-      newValue: item.name + " · " + item.lot + " · trip " + run.trips,
-      protocol: "MES", outcome: "pass",
-    }, ["Complete", "Consistent"]);
-    run.summary = "Trip " + run.trips + " of 3 is complete. " + item.name + " is at the prep room.";
-  }
-
-  function quarantine() {
+  function pickExpired() {
     const item = material(2);
     const scanned = item.expired;
-    run.beat = "quarantine";
-    run.stage = "robot";
-    setPose(pose("quarantine", scanned.slot, "placed", "shelf", scanned.lot, ["expired"], {
+    run.beat = "pick-expired";
+    run.dwell = "gap";
+    setPose(pose("rack", scanned.slot, "pick", "gripper", scanned.lot, ["expired"], {
+      subjectSlot: scanned.slot, expiredSlot: scanned.slot, expiredKind: "record", highlight: "rack",
+    }));
+    append(robot, "Container picked", {
+      newValue: scanned.lot + " · expired · slot " + scanned.slot,
+      reason: "MATERIAL_EXPIRED", protocol: "OPC UA",
+    }, ["Attributable", "Original"]);
+    run.summary = robot + " picked the expired container to move it to the reject bay.";
+  }
+
+  function driveReject() {
+    const item = material(2);
+    const scanned = item.expired;
+    run.beat = "drive-reject";
+    run.dwell = "align";
+    setPose(pose("quarantine", scanned.slot, "drive", "gripper", scanned.lot, ["expired"], {
       subjectSlot: scanned.slot, expiredSlot: scanned.slot, expiredKind: "record", highlight: "corridor",
+      locationId: "QTN-01",
+    }));
+    append(robot, "Driving to reject bay", {
+      oldValue: "Warehouse rack slot " + scanned.slot,
+      newValue: "Corridor, then reject bay",
+      reason: "MATERIAL_EXPIRED", protocol: "MQTT",
+    }, ["Contemporaneous", "Attributable"]);
+    run.summary = robot + " is carrying " + scanned.lot + " to the reject bay via the corridor.";
+  }
+
+  function scanReject() {
+    const scanned = material(2).expired;
+    run.beat = "locate-reject";
+    run.dwell = "location";
+    setPose(pose("quarantine", scanned.slot, "scanLocation", "gripper", scanned.lot, ["expired"], {
+      subjectSlot: scanned.slot, expiredSlot: scanned.slot, expiredKind: "record", highlight: "corridor",
+      locationId: "QTN-01",
+    }));
+    const image = "FRAME-" + String(run.audit.length + 1).padStart(3, "0");
+    const scan = append(robot, "Location ID scanned", {
+      newValue: "QTN-01 · " + image,
+      protocol: "OPC UA",
+    }, ["Original", "Contemporaneous"]);
+    append("MES-01", "Destination check passed", {
+      newValue: "QTN-01 matches the reject bay",
+      link: scan.id, protocol: "MES", outcome: "pass",
+    }, ["Accurate", "Consistent"]);
+    run.summary = "Reject location QTN-01 is confirmed.";
+  }
+
+  function placeReject() {
+    const item = material(2);
+    const scanned = item.expired;
+    run.bayFull = true;
+    run.beat = "quarantine";
+    run.dwell = "gap";
+    setPose(pose("quarantine", scanned.slot, "place", "gripper", scanned.lot, ["expired"], {
+      subjectSlot: scanned.slot, expiredSlot: scanned.slot, expiredKind: "record", highlight: "corridor",
+      locationId: "QTN-01",
     }));
     append(robot, "Expired container quarantined", {
       oldValue: scanned.lot + " held at rack slot " + scanned.slot,
-      newValue: scanned.lot + " moved to the reject bay",
+      newValue: scanned.lot + " placed at QTN-01",
       reason: "MATERIAL_EXPIRED", protocol: "OPC UA",
     }, ["Original", "Attributable"]);
     run.summary = "The expired kit is in quarantine. " + robot + " will pick replacement " + item.lot + ".";
   }
 
+  function returnToDock() {
+    run.beat = "home";
+    run.dwell = "align";
+    setPose(pose("dock", 1, "idle", "shelf", "", [], {highlight: "booth"}));
+    append(robot, "Returned to dock", {
+      newValue: "Fleet dock · via the corridor",
+      protocol: "MQTT",
+    }, ["Contemporaneous"]);
+    append("MES-01", "Staging mission complete", {
+      newValue: "3 materials staged · AMR-01 at the dock",
+      protocol: "MES", outcome: "pass",
+    }, ["Complete", "Consistent"]);
+    run.summary = "The mission is complete. " + robot + " is back at the dock.";
+  }
+
   function reconcile() {
     run.stage = "ready";
     run.beat = "reconciled";
+    run.dwell = "reconcile";
     setPose(pose("dock", 1, "idle", "shelf", "", [], {highlight: "booth"}));
     const lines = run.pickList.map(row => row.name + " " + row.lot + " " + row.state).join(" | ");
     append("MES-01", "Staging reconciled", {
@@ -372,6 +520,7 @@
   function summarise() {
     run.stage = "ready";
     run.beat = "summary";
+    run.dwell = "summary";
     run.status = "ready";
     const passed = run.audit.filter(entry => entry.outcome === "pass").length;
     run.checksPassed = passed;
@@ -384,18 +533,27 @@
     run.summary = "Batch B-001 is ready to start. " + passed + " automated checks passed and 1 exception was signed.";
   }
 
+  function leg(index) {
+    return [() => approach(index), () => scan(index), () => pick(index), () => drive(index), () => scanStaging(index), () => rescan(index), () => deliver(index)];
+  }
+
   const script = [
     propose, releaseOrder, receiveOrder, preflight,
-    () => approach(0), () => scan(0), () => pick(0), () => drive(0), () => deliver(0), () => home(0),
-    () => approach(1), () => scan(1), () => pick(1), () => drive(1), () => deliver(1), () => home(1),
+    dispatch, acknowledge,
+    ...leg(0),
+    ...leg(1),
     () => approach(2, material(2).expired), scanExpired,
-    quarantine,
-    () => approach(2), () => scan(2), () => pick(2), () => drive(2), () => deliver(2), () => home(2),
-    reconcile, summarise,
+    pickExpired, driveReject, scanReject, placeReject,
+    ...leg(2),
+    returnToDock, reconcile, summarise,
   ];
 
   function next() {
-    if (run.status === "signature") return fail("Sign the open exception before continuing.");
+    if (run.pending) {
+      return fail(run.pending.type === "release"
+        ? "Release the staging order before the robot can move."
+        : "Sign the open exception before continuing.");
+    }
     if (run.cursor + 1 >= script.length) return fail("Staging is complete.");
     script[run.cursor + 1]();
     run.cursor += 1;
@@ -459,5 +617,5 @@
     return window.cleanroomView?.snapshot() || {view: "2d", ready: false};
   }
 
-  window.demo = Object.freeze({state, next, sign, auditCsv, reset, scene3d});
+  window.demo = Object.freeze({state, next, sign, releaseStaging, auditCsv, reset, scene3d});
 })();
