@@ -17,10 +17,12 @@ export const LAYOUT = {
   corridor: {x: 0.12, z: 1.62, yaw: Math.PI / 2},
   dock: {x: -1.25, z: 1.58, yaw: Math.PI / 2},
   airlock: {x: 2.62, z: 0.55, yaw: Math.PI},
-  quarantine: {x: 1.2, z: 1.42, yaw: Math.PI},
+  quarantine: {x: -2.4, z: 1.4, yaw: 0},
   hatch: {x: 2.62, y: 0.98, z: -0.46},
   boothDrum: {x: 2.72, y: 0.86, z: -1.42},
-  bayDrop: {x: 1.2, y: 0.78, z: 0.42},
+  rejFaceZ: 2.62,
+  hatchFaceZ: -0.32,
+  rejDrop: {x: -2.4, y: 0.96, z: 2.9},
   laneZ: 1.55,
 };
 
@@ -34,7 +36,7 @@ export const SOLIDS = [
   {id: "left-wall", minX: -5.3, maxX: -4.62, minZ: -3, maxZ: 2.8},
   {id: "right-wall", minX: 4.58, maxX: 5.3, minZ: -3, maxZ: 2.8},
   {id: "booth", minX: 1.42, maxX: 4.75, minZ: -2.7, maxZ: -0.32},
-  {id: "bay", minX: 0.92, maxX: 1.5, minZ: 0.12, maxZ: 0.62},
+  {id: "rej", minX: -3.35, maxX: -1.45, minZ: 2.62, maxZ: 3.4},
 ];
 
 // Nine n/w symbols, bar first. Values used by the batch labels match Code 39.
@@ -44,7 +46,8 @@ const CODE39 = {
   4: "nnnwwnnwn", 5: "wnnwwnnnn", 6: "nnwwwnnnn", 7: "nnnwnnwwn",
   8: "wnnwnnwwn", 9: "nnwwnnwwn",
   A: "wnnnnwnwn", B: "nnwnnwnwn", D: "nnnnwwnwn", E: "wnnwnwnnn",
-  K: "wnnnnnwwn", L: "nnwnnnwwn", M: "wnwnnnnwn", O: "wnnnwnnwn", T: "nnnnwnwwn",
+  J: "nnnnwwwnn", K: "wnnnnnwwn", L: "nnwnnnwwn", M: "wnwnnnnwn", O: "wnnnwnnwn",
+  R: "wnnnnnnww", T: "nnnnwnwwn",
   W: "wwwnnnnnn",
 };
 
@@ -378,7 +381,8 @@ function buildArm(parent, materials) {
   addMesh(fingerL, padGeo, padMat, 0.022, 0, 0);
   addMesh(fingerR, padGeo, padMat, -0.022, 0, 0);
   const cameraMount = new Group();
-  cameraMount.position.set(0, 0.07, 0.02);
+  // Above and behind the palm so the lens looks over the fingers, not through them.
+  cameraMount.position.set(0, 0.24, -0.08);
   j6.add(cameraMount);
   addMesh(cameraMount, new BoxGeometry(0.045, 0.03, 0.04), materials.lensBody, 0, 0, 0, false);
   addMesh(cameraMount, new CylinderGeometry(0.012, 0.012, 0.012, 12), materials.lens, 0, 0, 0.024, false)
@@ -528,7 +532,7 @@ function buildRoom(parent, materials, maps) {
   addPlate("WH-A-03", LAYOUT.slotX[3] - 0.34, 0.52, -1.02, 0);
   addPlate("WH-A-04", LAYOUT.slotX[4] + 0.34, 1.22, -1.08, 0);
   addPlate("STG-PT-01", 2.62, 1.12, -0.4, 0);
-  addPlate("QTN-01", 1.2, 1.02, 0.68, 0);
+  addPlate("REJ-01", -2.4, 1.02, LAYOUT.rejFaceZ - 0.02, Math.PI);
 
   const drums = {};
   const spots = [
@@ -594,12 +598,21 @@ function buildRoom(parent, materials, maps) {
   const screen = addMesh(parent, new PlaneGeometry(0.28, 0.14), new MeshBasicMaterial({map: maps.screen}), 3.55, 0.98, -1.35, false);
   addMesh(parent, new BoxGeometry(0.7, 0.9, 0.4), materials.panel, 3.9, 0.9, -2.15);
 
-  // Reject bay: a marked stand beside the corridor, not a diagonal shortcut.
-  apron(1.2, 0.4, 0.9, 0.7, 0xf0d7b0, 0.5);
-  addMesh(parent, new BoxGeometry(0.42, 0.62, 0.42), materials.panel, 1.2, 0.32, 0.38);
-  addMesh(parent, new BoxGeometry(0.5, 0.04, 0.5), materials.steel, 1.2, 0.64, 0.38);
-  const baySign = addMesh(parent, new PlaneGeometry(0.46, 0.1), new MeshBasicMaterial({map: signTexture("REJECT")}), 1.2, 0.5, 0.6, false);
-  baySign.castShadow = false;
+  // Reject rack across the aisle from the warehouse, facing south. The aisle itself stays empty.
+  const rejX = -2.4;
+  const rejFace = LAYOUT.rejFaceZ;
+  const rejBody = finish(0xb8432f, 0.5, 0.06);
+  const rejShelf = finish(0x8a3428, 0.42, 0.1);
+  for (const x of [rejX - 0.82, rejX + 0.82]) {
+    addMesh(parent, new BoxGeometry(0.07, 1.65, 0.07), materials.steel, x, 0.84, rejFace + 0.42);
+    addMesh(parent, new BoxGeometry(0.12, 0.05, 0.12), materials.joint, x, 0.03, rejFace + 0.42, false);
+  }
+  addMesh(parent, new BoxGeometry(1.76, 0.05, 0.7), rejShelf, rejX, 0.7, rejFace + 0.4);
+  addMesh(parent, new BoxGeometry(1.76, 0.05, 0.7), rejShelf, rejX, 1.32, rejFace + 0.4);
+  addMesh(parent, new BoxGeometry(1.76, 1.35, 0.04), rejBody, rejX, 1.02, rejFace + 0.76);
+  const rejSign = addMesh(parent, new PlaneGeometry(0.78, 0.16), new MeshBasicMaterial({map: signTexture("REJ-01")}), rejX, 1.52, rejFace - 0.01, false);
+  rejSign.rotation.y = Math.PI;
+  rejSign.castShadow = false;
 
   const hatchDrum = buildDrum(materials, maps, maps.good);
   hatchDrum.position.set(LAYOUT.hatch.x, 0.98, -0.24);
@@ -612,7 +625,7 @@ function buildRoom(parent, materials, maps) {
   boothDrum.visible = false;
   parent.add(boothDrum);
   const bayDrum = buildDrum(materials, maps, maps.slot[3]);
-  bayDrum.position.set(LAYOUT.bayDrop.x, LAYOUT.bayDrop.y, LAYOUT.bayDrop.z);
+  bayDrum.position.set(LAYOUT.rejDrop.x, LAYOUT.rejDrop.y, LAYOUT.rejDrop.z);
   bayDrum.scale.set(0.72, 0.72, 0.72);
   bayDrum.rotation.y = 0;
   bayDrum.visible = false;
@@ -684,7 +697,7 @@ export function buildCleanroom() {
       "WH-A-03": plateTexture("WH-A-03"),
       "WH-A-04": plateTexture("WH-A-04"),
       "STG-PT-01": plateTexture("STG-PT-01"),
-      "QTN-01": plateTexture("QTN-01"),
+      "REJ-01": plateTexture("REJ-01"),
     },
   };
   const materials = {

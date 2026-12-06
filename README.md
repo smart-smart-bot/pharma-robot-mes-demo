@@ -1,6 +1,6 @@
 # MES x Robotics: Material Staging
 
-A scheduler proposes a batch and a generic ERP creates the process order. MES holds the batch until an operator reviews the pick list and signs to release the staging order. Only then does MES send one mission to the fleet manager. The mobile robot acknowledges that order, then stages each lot along the corridor: it scans the container, confirms staging location STG-PT-01, and places the pack. It goes on to the next pick without returning to the dock. The third pick is expired, the line stops, and one pre-filled review lets the robot quarantine that container at QTN-01 and finish with a replacement. The robot returns to the dock only at the end.
+A scheduler proposes a batch and a generic ERP creates the process order. MES holds the batch until an operator reviews the pick list and signs to release the staging order. Only then does MES send one mission to the fleet manager. The mobile robot acknowledges that order, then stages each lot along the corridor: it scans the container, confirms staging location STG-PT-01, and places the pack. It goes on to the next pick without returning to the dock. The third pick is expired, the line stops, and one pre-filled review lets the robot quarantine that container at REJ-01 and finish with a replacement. The robot returns to the dock only at the end.
 
 **Prototype for illustration, not a validated system.**
 

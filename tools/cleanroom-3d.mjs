@@ -34,8 +34,10 @@ const EXTEND = [["j1"], ["j2"], ["j3"], ["j4", "j5", "j6"]];
 const RETRACT = [["j6", "j5", "j4"], ["j3"], ["j2"], ["j1"]];
 const JOINT_AXIS = {j1: "y", j2: "x", j3: "x", j4: "x", j5: "y", j6: "z"};
 
-const LOOK = new Vector3(0.45, 1.02, -0.72);
-const HOME = {theta: 0.58, phi: 1.25, radius: 8.1};
+const LOOK = new Vector3(-0.15, 0.85, 0.35);
+const HOME = {theta: 0.85, phi: 1.07, radius: 11.6};
+const ORBIT_RADIUS = {min: 7.4, max: 16.5};
+const ORBIT_PHI = {min: 0.46, max: 1.18};
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
@@ -145,6 +147,7 @@ export function createRoom(canvas, context, light) {
   let theta = HOME.theta;
   let phi = HOME.phi;
   let radius = HOME.radius;
+  const orbitGoal = {theta: HOME.theta, phi: HOME.phi, radius: HOME.radius};
   let mode = "orbit";
   let holdFrame = false;
   let dragging = false;
@@ -205,7 +208,7 @@ export function createRoom(canvas, context, light) {
   let grip = 0;
   let flashUntil = 0;
   const jointVel = {j1: 0, j2: 0, j3: 0, j4: 0, j5: 0, j6: 0};
-  const base = {mode: "hold", path: [], lin: 0, yawRate: 0, reverseLeft: 0, faceYaw: 0, lastSigned: 0, hot: false};
+  const base = {mode: "hold", path: [], lin: 0, yawRate: 0, reverseLeft: 0, forwardLeft: 0, advance: 0, faceYaw: 0, lastSigned: 0, hot: false};
   let job = {key: "", steps: [], index: 0, done: true};
   let armPlay = null;
 
@@ -286,7 +289,7 @@ export function createRoom(canvas, context, light) {
     }
     if (state.phase === "place" || state.phase === "rescan") {
       if (holding) return handles.carried.userData.label.getWorldPosition(new Vector3());
-      if (state.stop === "quarantine") return handles.plates["QTN-01"].getWorldPosition(new Vector3());
+      if (state.stop === "quarantine") return handles.plates["REJ-01"].getWorldPosition(new Vector3());
       return handles.plates["STG-PT-01"].getWorldPosition(new Vector3());
     }
     return handles.labelAnchor(state.subjectSlot || state.slot || 1);
@@ -295,18 +298,24 @@ export function createRoom(canvas, context, light) {
   function computeReach(standoff, reach, place) {
     const anchor = place
       ? (state.stop === "quarantine"
-        ? new Vector3(LAYOUT.bayDrop.x, LAYOUT.bayDrop.y, LAYOUT.bayDrop.z)
+        ? new Vector3(LAYOUT.rejDrop.x, LAYOUT.rejDrop.y, LAYOUT.rejDrop.z)
         : new Vector3(LAYOUT.hatch.x, 0.92, -0.28))
       : workAnchor();
     const local = handles.robot.worldToLocal(anchor.clone());
     let spot = local;
     if (!place) {
       const dir = new Vector3(local.x, 0, local.z);
-      if (dir.lengthSq() < 1e-6) dir.set(0, 0, 1);
-      dir.normalize();
-      spot = new Vector3(local.x - dir.x * standoff, local.y, local.z - dir.z * standoff);
+      const dist = dir.length();
+      if (dist < 1e-4) dir.set(0, 0, 1);
+      else dir.multiplyScalar(1 / dist);
+      // Keep the wrist beyond the bumper so the lens is not inside the chassis.
+      let back = dist - standoff;
+      const minOut = FOOTPRINT.hz + 0.22;
+      if (back < minOut) back = Math.min(Math.max(dist - 0.28, 0.2), Math.max(minOut, back));
+      spot = new Vector3(dir.x * back, local.y, dir.z * back);
     }
     const pose = solveArm(spot, reach);
+    if (!place && (state.phase === "scan" || state.phase === "scanLocation")) pose.j4 = -(pose.j2 + pose.j3);
     pose.grip = place || holding ? 1 : 0;
     return pose;
   }
@@ -419,6 +428,18 @@ export function createRoom(canvas, context, light) {
         base.lin = 0;
         base.mode = "hold";
       }
+    } else if (base.mode === "forward") {
+      base.lin = Math.min(MOTION.align, base.lin + MOTION.accel * dt);
+      const use = Math.min(base.forwardLeft, base.lin * dt);
+      robot.position.x += Math.sin(prevYaw) * use;
+      robot.position.z += Math.cos(prevYaw) * use;
+      base.forwardLeft -= use;
+      moved = use;
+      if (base.forwardLeft <= 0.001) {
+        base.forwardLeft = 0;
+        base.lin = 0;
+        base.mode = "hold";
+      }
     } else if (base.mode === "drive" && base.path.length) {
       const target = base.path[0];
       const dx = target.x - robot.position.x;
@@ -481,6 +502,27 @@ export function createRoom(canvas, context, light) {
     if (moving || base.mode === "drive") handles.lidarSpin.rotation.y += dt * 8;
   }
 
+  function levelPose(height, reachZ) {
+    const pose = solveArm({x: 0, y: height, z: reachZ}, L2_FINGER);
+    pose.j4 = -(pose.j2 + pose.j3);
+    pose.j5 = 0;
+    pose.j6 = 0;
+    pose.grip = 1;
+    return pose;
+  }
+
+  function shelfAdvance() {
+    const yaw = handles.robot.rotation.y;
+    const face = state.stop === "quarantine" ? LAYOUT.rejFaceZ : LAYOUT.hatchFaceZ;
+    const fx = Math.sin(yaw);
+    const fz = Math.cos(yaw);
+    const origin = handles.robot.position;
+    let along = 0.28;
+    if (Math.abs(fz) >= Math.abs(fx) && Math.abs(fz) > 0.25) along = (face - origin.z) / fz;
+    else if (Math.abs(fx) > 0.25) along = (face - origin.x) / fx;
+    return clamp(along - FOOTPRINT.hz - 0.1, 0.16, 0.72);
+  }
+
   function planSteps() {
     const dest = baseTarget(state);
     const dist = Math.hypot(handles.robot.position.x - dest.x, handles.robot.position.z - dest.z);
@@ -495,15 +537,17 @@ export function createRoom(canvas, context, light) {
       steps.push({type: "reach", standoff: 0.36, reach: L2_CAM});
       steps.push({type: "grip", closed: true});
       steps.push({type: "pause", seconds: 0.5});
-      steps.push({type: "lift"});
-      steps.push({type: "extract"});
+      steps.push({type: "extract", distance: 0.95});
       steps.push({type: "tuck"});
     } else if (state.phase === "place") {
-      steps.push({type: "reach", place: true, reach: L2_FINGER});
+      const dropY = state.stop === "quarantine" ? LAYOUT.rejDrop.y : 0.98;
+      steps.push({type: "pose", pose: levelPose(dropY, 0.62)});
+      steps.push({type: "forward"});
+      steps.push({type: "lower"});
       steps.push({type: "grip", closed: false});
       steps.push({type: "pause", seconds: 0.35});
-      steps.push({type: "tuck"});
       steps.push({type: "reverse"});
+      steps.push({type: "tuck"});
     } else if (!steps.length) steps.push({type: "tuck"});
     if (state.phase === "idle" && state.stop === "dock") steps.push({type: "face", yaw: LAYOUT.dock.yaw});
     return steps;
@@ -519,18 +563,19 @@ export function createRoom(canvas, context, light) {
       base.lin = 0;
       base.yawRate = 0;
     } else if (step.type === "extract") {
-      const yaw = handles.robot.rotation.y;
-      const retreatsPlusZ = Math.cos(yaw) < -0.4;
-      const distance = retreatsPlusZ
-        ? Math.max(0.45, LAYOUT.laneZ - handles.robot.position.z)
-        : 0.7;
       base.mode = "reverse";
-      base.reverseLeft = distance;
+      base.reverseLeft = step.distance || 0.95;
+      base.lin = 0;
+      base.yawRate = 0;
+    } else if (step.type === "forward") {
+      base.mode = "forward";
+      base.advance = shelfAdvance();
+      base.forwardLeft = base.advance;
       base.lin = 0;
       base.yawRate = 0;
     } else if (step.type === "reverse") {
       base.mode = "reverse";
-      base.reverseLeft = MOTION.backup;
+      base.reverseLeft = step.distance || base.advance || MOTION.backup;
       base.lin = 0;
     } else if (step.type === "face") {
       base.mode = "face";
@@ -538,7 +583,7 @@ export function createRoom(canvas, context, light) {
       base.yawRate = 0;
       base.lin = 0;
     } else if (step.type === "pause") step.left = step.seconds;
-    else if (step.type === "lift") {
+    else if (step.type === "lift" || step.type === "lower") {
       step.baseJ2 = handles.arm.j2.rotation.x;
       step.t = 0;
     } else if (step.type === "tuck") step.pose = travelPose();
@@ -564,14 +609,15 @@ export function createRoom(canvas, context, light) {
       step.left -= dt;
       return step.left <= 0;
     }
-    if (step.type === "lift") {
-      step.t += dt / 0.55;
+    if (step.type === "lift" || step.type === "lower") {
+      step.t += dt / 0.7;
       const eased = Math.min(1, step.t);
       const shaped = eased * eased * (3 - 2 * eased);
-      handles.arm.j2.rotation.x = step.baseJ2 - 0.2 * shaped;
+      const drop = step.type === "lower" ? 0.16 : -0.2;
+      handles.arm.j2.rotation.x = step.baseJ2 + drop * shaped;
       return eased >= 1;
     }
-    if (step.type === "drive" || step.type === "reverse" || step.type === "extract" || step.type === "face") return base.mode === "hold";
+    if (step.type === "drive" || step.type === "reverse" || step.type === "extract" || step.type === "forward" || step.type === "face") return base.mode === "hold";
     return true;
   }
 
@@ -590,11 +636,7 @@ export function createRoom(canvas, context, light) {
     robot.rotation.y = dest.yaw;
     robot.rotation.x = 0;
     holding = state.phase === "pick" || state.phase === "drive" || state.phase === "rescan" || state.payload === "gripper";
-    if (state.phase === "place") {
-      robot.position.x -= Math.sin(dest.yaw) * MOTION.backup;
-      robot.position.z -= Math.cos(dest.yaw) * MOTION.backup;
-      holding = false;
-    }
+    if (state.phase === "place") holding = false;
     robot.updateWorldMatrix(true, true);
     let pose = travelPose();
     if (state.phase === "scan" || state.phase === "scanLocation") pose = computeReach(0.52, L2_CAM, false);
@@ -769,43 +811,46 @@ export function createRoom(canvas, context, light) {
     return out;
   }
 
-  function frameSensor(cam) {
-    const target = aimPoint();
-    if (cam.parent) cam.removeFromParent();
-    scene.add(cam);
+  function frameSensor(cam, aspect) {
+    const scanning = wristView();
+    const target = scanning ? aimPoint() : aisleAim(new Vector3());
     const eye = new Vector3();
-    if (wristView()) {
-      const mount = handles.arm.cameraMount;
-      mount.getWorldPosition(eye);
-      const fromRobot = new Vector3(handles.robot.position.x - target.x, 0, handles.robot.position.z - target.z);
-      if (fromRobot.lengthSq() < 0.04) {
-        const yaw = handles.robot.rotation.y;
-        fromRobot.set(-Math.sin(yaw), 0, -Math.cos(yaw));
-      }
-      fromRobot.normalize();
-      // Keep the picture on the wrist axis, but never closer than a readable standoff.
-      const stand = target.clone().addScaledVector(fromRobot, 0.34);
-      stand.y = target.y + 0.01;
-      if (eye.distanceTo(target) < 0.26 || eye.distanceTo(stand) > 0.22) eye.copy(stand);
-      cam.fov = 48;
-    } else {
+    const mount = scanning ? handles.arm.cameraMount : handles.perception;
+    mount.updateWorldMatrix(true, true);
+    mount.getWorldPosition(eye);
+    if (scanning) {
       const yaw = handles.robot.rotation.y;
-      const origin = handles.robot.position;
       const fx = Math.sin(yaw);
       const fz = Math.cos(yaw);
-      let wall = 6;
-      if (fx < -0.05) wall = Math.min(wall, (-4.55 - origin.x) / fx);
-      if (fx > 0.05) wall = Math.min(wall, (4.55 - origin.x) / fx);
-      if (fz < -0.05) wall = Math.min(wall, (-2.5 - origin.z) / fz);
-      const look = wall < 2.4 ? Math.max(0.85, wall * 0.5) : Math.min(3.2, wall * 0.72);
-      eye.set(origin.x + fx * 0.7, 0.95, origin.z + fz * 0.7);
-      target.set(origin.x + fx * (0.7 + look), 0.28, origin.z + fz * (0.7 + look));
-      cam.fov = 62;
+      const origin = handles.robot.position;
+      const along = (eye.x - origin.x) * fx + (eye.z - origin.z) * fz;
+      const minOut = FOOTPRINT.hz + 0.16;
+      if (along < minOut) {
+        const gap = Math.hypot(target.x - origin.x, target.z - origin.z);
+        const stand = clamp(gap - minOut, 0.34, 0.52);
+        eye.set(target.x - fx * stand, target.y, target.z - fz * stand);
+      } else {
+        const axis = new Vector3(0, 0, 1).transformDirection(mount.matrixWorld);
+        eye.addScaledVector(axis, 0.1);
+      }
+    }
+    if (cam.parent !== scene) {
+      if (cam.parent) cam.removeFromParent();
+      scene.add(cam);
     }
     cam.position.copy(eye);
-    cam.near = 0.02;
     cam.up.set(0, 1, 0);
     cam.lookAt(target);
+    const dist = Math.max(0.28, eye.distanceTo(target));
+    const plate = state.phase === "scanLocation" || (state.phase === "place" && !holding);
+    const halfWidth = !scanning ? 1.05 : plate ? 0.22 : 0.26;
+    const hFov = 2 * Math.atan(halfWidth / dist);
+    const vFov = 2 * Math.atan(Math.tan(hFov / 2) / Math.max(0.5, aspect));
+    cam.fov = clamp((vFov * 180) / Math.PI, scanning ? 18 : 40, scanning ? 46 : 72);
+    cam.near = 0.02;
+    cam.far = 40;
+    cam.aspect = aspect;
+    cam.updateProjectionMatrix();
     cam.updateMatrixWorld();
   }
 
@@ -816,57 +861,72 @@ export function createRoom(canvas, context, light) {
       return handles.carried.userData.label.getWorldPosition(new Vector3());
     }
     if (state.phase === "scanLocation" || state.phase === "place") {
-      const id = state.locationId || (state.stop === "quarantine" ? "QTN-01" : "STG-PT-01");
+      const id = state.locationId || (state.stop === "quarantine" ? "REJ-01" : "STG-PT-01");
       const plate = handles.plates[id] || handles.plates["STG-PT-01"];
       return plate.getWorldPosition(new Vector3());
     }
     return handles.labelAnchor(state.subjectSlot || state.slot || 1);
   }
 
+  function phiCap(distance) {
+    const cosFloor = (0.7 - LOOK.y) / Math.max(0.5, distance);
+    return clamp(Math.acos(clamp(cosFloor, -1, 1)), ORBIT_PHI.min, ORBIT_PHI.max);
+  }
+
+  function orbitPoint(distance, ang, polar, out) {
+    const sinPhi = Math.sin(polar);
+    out.set(
+      LOOK.x + distance * sinPhi * Math.sin(ang),
+      LOOK.y + distance * Math.cos(polar),
+      LOOK.z + distance * sinPhi * Math.cos(ang),
+    );
+    return out;
+  }
+
+  function orbitBlocked(point) {
+    if (point.y < 0.65) return true;
+    if (point.y > 2.6) return false;
+    return SOLIDS.some(solid => point.x > solid.minX - 0.55 && point.x < solid.maxX + 0.55
+      && point.z > solid.minZ - 0.55 && point.z < solid.maxZ + 0.55);
+  }
+
+  function dampOrbit(dt) {
+    const step = Math.max(dt, 0.016);
+    const k = instant() ? 1 : 1 - Math.exp(-step * 8);
+    orbitGoal.radius = clamp(orbitGoal.radius, ORBIT_RADIUS.min, ORBIT_RADIUS.max);
+    orbitGoal.phi = clamp(orbitGoal.phi, ORBIT_PHI.min, phiCap(orbitGoal.radius));
+    theta += wrapPi(orbitGoal.theta - theta) * k;
+    phi += (orbitGoal.phi - phi) * k;
+    radius += (orbitGoal.radius - radius) * k;
+    phi = clamp(phi, ORBIT_PHI.min, phiCap(radius));
+    radius = clamp(radius, ORBIT_RADIUS.min, ORBIT_RADIUS.max);
+    orbitPoint(radius, theta, phi, desired);
+    if (orbitBlocked(desired) || desired.y < 0.7) {
+      radius = Math.min(ORBIT_RADIUS.max, radius + 0.6);
+      orbitGoal.radius = Math.max(orbitGoal.radius, radius);
+      phi = Math.min(phi, phiCap(radius));
+      orbitPoint(radius, theta, phi, desired);
+    }
+  }
+
+  function orbitCatchingUp() {
+    return Math.abs(wrapPi(orbitGoal.theta - theta)) > 0.004
+      || Math.abs(orbitGoal.phi - phi) > 0.004
+      || Math.abs(orbitGoal.radius - radius) > 0.03;
+  }
+
   function placeCamera(dt) {
     if (holdFrame) return;
-    const snap = instant();
-    if (mode === "eye") {
-      frameSensor(camera);
-      camera.aspect = cssWidth / Math.max(1, cssHeight);
-      camera.updateProjectionMatrix();
-      if (handles.clock.visible) handles.clock.lookAt(camera.position);
-      return;
-    }
     if (camera.fov !== 34) {
       camera.fov = 34;
       camera.near = 0.08;
+      camera.far = 80;
       camera.updateProjectionMatrix();
     }
-    if (mode === "orbit") {
-      const sinPhi = Math.sin(phi);
-      desired.set(
-        LOOK.x + radius * sinPhi * Math.sin(theta),
-        LOOK.y + radius * Math.cos(phi),
-        LOOK.z + radius * sinPhi * Math.cos(theta),
-      );
-      camera.position.copy(desired);
-      camera.lookAt(LOOK);
-      if (handles.clock.visible) handles.clock.lookAt(camera.position);
-      return;
-    }
-    {
-      const yaw = handles.robot.rotation.y;
-      forward.set(Math.sin(yaw), 0, Math.cos(yaw));
-      right.set(forward.z, 0, -forward.x);
-      const origin = handles.robot.position;
-      if (mode === "follow") {
-        desired.copy(origin).addScaledVector(forward, -4.6).add(new Vector3(0, 2.05, 0));
-        scratch.copy(origin).add(new Vector3(0, 0.45, 0)).addScaledVector(forward, 3.2);
-      } else {
-        desired.copy(origin).addScaledVector(right, 0.72).addScaledVector(forward, -1.15).add(new Vector3(0, 1.45, 0));
-        scratch.copy(origin).add(new Vector3(0, 0.75, 0)).addScaledVector(forward, 0.85);
-      }
-      if (snap) camera.position.copy(desired);
-      else camera.position.lerp(desired, 1 - Math.exp(-Math.max(dt, 0.016) * 4));
-      camera.lookAt(scratch);
-      if (handles.clock.visible) handles.clock.lookAt(camera.position);
-    }
+    dampOrbit(dt);
+    camera.position.copy(desired);
+    camera.lookAt(LOOK);
+    if (handles.clock.visible) handles.clock.lookAt(camera.position);
   }
 
   function readHud() {
@@ -876,7 +936,7 @@ export function createRoom(canvas, context, light) {
     let status = "IDLE";
     let code = "NO CODE";
     if (state.phase === "stuck") status = "HALTED";
-    else if (state.phase === "drive" || state.phase === "approach" || base.mode === "drive" || base.mode === "reverse" || base.mode === "face") {
+    else if (state.phase === "drive" || state.phase === "approach" || base.mode === "drive" || base.mode === "reverse" || base.mode === "forward" || base.mode === "face") {
       status = "AISLE";
       code = "NO CODE";
     } else if (mismatch) {
@@ -910,22 +970,36 @@ export function createRoom(canvas, context, light) {
     return hud;
   }
 
+  function pipRect() {
+    const ratio = renderer.getPixelRatio();
+    const bufW = renderer.domElement.width;
+    const bufH = renderer.domElement.height;
+    const panel = panelLayout(cssWidth, cssHeight);
+    const view = panel.view;
+    const sx = Math.max(0, Math.round(view.x * ratio));
+    const top = Math.max(0, Math.round(view.y * ratio));
+    const sw = Math.max(2, Math.min(Math.round(view.w * ratio), bufW - sx));
+    const sh = Math.max(2, Math.min(Math.round(view.h * ratio), bufH - top));
+    const sy = Math.max(0, bufH - top - sh);
+    return {panel, view, sx, sy, sw, sh, top, bufW, bufH, ratio};
+  }
+
   function drawOverlay() {
     if (!overlayCtx || !overlay) return;
-    const ratio = renderer.getPixelRatio();
-    if (overlay.width !== Math.floor(cssWidth * ratio) || overlay.height !== Math.floor(cssHeight * ratio)) {
-      overlay.width = Math.floor(cssWidth * ratio);
-      overlay.height = Math.floor(cssHeight * ratio);
+    const pip = pipRect();
+    if (overlay.width !== pip.bufW || overlay.height !== pip.bufH) {
+      overlay.width = pip.bufW;
+      overlay.height = pip.bufH;
       overlay.style.width = `${cssWidth}px`;
       overlay.style.height = `${cssHeight}px`;
     }
+    const {ratio, panel} = pip;
     overlayCtx.setTransform(ratio, 0, 0, ratio, 0, 0);
     overlayCtx.clearRect(0, 0, cssWidth, cssHeight);
-    const panel = panelLayout(cssWidth, cssHeight);
     overlayCtx.fillStyle = "rgba(7, 22, 26, 0.9)";
     roundRect(overlayCtx, panel.x, panel.y, panel.w, panel.h, 8);
     overlayCtx.fill();
-    overlayCtx.clearRect(panel.view.x, panel.view.y, panel.view.w, panel.view.h);
+    overlayCtx.clearRect(pip.sx / ratio, pip.top / ratio, pip.sw / ratio, pip.sh / ratio);
     overlayCtx.strokeStyle = "rgba(214, 236, 228, 0.9)";
     overlayCtx.lineWidth = 1.5;
     roundRect(overlayCtx, panel.x, panel.y, panel.w, panel.h, 8);
@@ -943,8 +1017,8 @@ export function createRoom(canvas, context, light) {
     overlayCtx.fillText(conf, panel.x + panel.w - overlayCtx.measureText(conf).width - 10, panel.y + 17);
     if (hud.aiming) {
       const color = hud.mismatch ? "#ff6a60" : hud.expired ? "#ff3b30" : "#9af0c8";
-      const boxW = panel.view.w * 0.72;
-      const boxH = panel.view.h * 0.72;
+      const boxW = panel.view.w * 0.9;
+      const boxH = panel.view.h * 0.9;
       const boxX = panel.view.x + (panel.view.w - boxW) / 2;
       const boxY = panel.view.y + (panel.view.h - boxH) / 2;
       const tick = Math.max(8, boxW * 0.12);
@@ -972,24 +1046,18 @@ export function createRoom(canvas, context, light) {
   }
 
   function renderRobotCam() {
-    const view = hud.view;
-    if (!view || view.w < 8 || view.h < 8) return;
-    const ratio = renderer.getPixelRatio();
-    const bufW = Math.floor(cssWidth * ratio);
-    const bufH = Math.floor(cssHeight * ratio);
-    let sx = Math.max(0, Math.floor(view.x * ratio));
-    let sy = Math.max(0, Math.floor((cssHeight - view.y - view.h) * ratio));
-    let sw = Math.floor(view.w * ratio);
-    let sh = Math.floor(view.h * ratio);
-    if (sx >= bufW || sy >= bufH) return;
-    sw = Math.max(2, Math.min(sw, bufW - sx));
-    sh = Math.max(2, Math.min(sh, bufH - sy));
-    frameSensor(robotCam);
-    robotCam.aspect = view.w / view.h;
-    robotCam.updateProjectionMatrix();
+    const pip = pipRect();
+    if (pip.sw < 8 || pip.sh < 8) return;
+    const beamOn = handles.beam.visible;
+    const glowOn = handles.beamGlow.visible;
+    handles.beam.visible = false;
+    handles.beamGlow.visible = false;
+    const hideBody = state.phase === "scanLocation";
+    if (hideBody) handles.robot.visible = false;
+    frameSensor(robotCam, pip.sw / pip.sh);
     renderer.setScissorTest(true);
-    renderer.setViewport(sx, sy, sw, sh);
-    renderer.setScissor(sx, sy, sw, sh);
+    renderer.setViewport(pip.sx, pip.sy, pip.sw, pip.sh);
+    renderer.setScissor(pip.sx, pip.sy, pip.sw, pip.sh);
     const previous = renderer.autoClear;
     renderer.autoClear = false;
     renderer.setClearColor(0x071416, 1);
@@ -997,6 +1065,15 @@ export function createRoom(canvas, context, light) {
     renderer.render(scene, robotCam);
     renderer.autoClear = previous;
     renderer.setScissorTest(false);
+    handles.beam.visible = beamOn;
+    handles.beamGlow.visible = glowOn;
+    handles.robot.visible = true;
+    hud.view = {
+      x: pip.sx / pip.ratio,
+      y: pip.top / pip.ratio,
+      w: pip.sw / pip.ratio,
+      h: pip.sh / pip.ratio,
+    };
   }
 
   function renderAll(dt) {
@@ -1019,6 +1096,12 @@ export function createRoom(canvas, context, light) {
     camera.aspect = cssWidth / cssHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(cssWidth, cssHeight, false);
+    canvas.style.width = `${cssWidth}px`;
+    canvas.style.height = `${cssHeight}px`;
+    if (overlay) {
+      overlay.style.width = `${cssWidth}px`;
+      overlay.style.height = `${cssHeight}px`;
+    }
   }
 
   function frame(now) {
@@ -1026,8 +1109,7 @@ export function createRoom(canvas, context, light) {
     last = now;
     updateMotion(dt);
     renderAll(dt);
-    const cameraMoving = mode !== "orbit" && camera.position.distanceTo(desired) > 0.05;
-    if (allow && (!motionSettled() || wristView() || cameraMoving || performance.now() < flashUntil)) {
+    if (allow && (!motionSettled() || wristView() || orbitCatchingUp() || performance.now() < flashUntil)) {
       raf = requestAnimationFrame(frame);
     } else raf = 0;
   }
@@ -1066,20 +1148,20 @@ export function createRoom(canvas, context, light) {
   }
   function onPointerMove(event) {
     if (!dragging || event.pointerId !== pointer.id) return;
-    theta -= (event.clientX - pointer.x) * 0.005;
-    phi = Math.min(1.28, Math.max(0.42, phi + (event.clientY - pointer.y) * 0.0035));
+    orbitGoal.theta -= (event.clientX - pointer.x) * 0.005;
+    orbitGoal.phi = clamp(orbitGoal.phi + (event.clientY - pointer.y) * 0.004, ORBIT_PHI.min, ORBIT_PHI.max);
     pointer.x = event.clientX;
     pointer.y = event.clientY;
-    renderAll(0);
+    startLoop();
   }
   function onPointerUp(event) {
     if (event.pointerId === pointer.id) dragging = false;
   }
   function onWheel(event) {
-    if (mode !== "orbit") return;
     event.preventDefault();
-    radius = Math.min(18, Math.max(4.2, radius * (event.deltaY > 0 ? 1.08 : 0.92)));
-    renderAll(0);
+    const scale = event.deltaY > 0 ? 1.06 : 0.94;
+    orbitGoal.radius = clamp(orbitGoal.radius * scale, ORBIT_RADIUS.min, ORBIT_RADIUS.max);
+    startLoop();
   }
   const pointer = {x: 0, y: 0, id: 0};
   canvas.addEventListener("pointerdown", onPointerDown);
@@ -1126,9 +1208,13 @@ export function createRoom(canvas, context, light) {
     mount.getWorldPosition(pos);
     const target = aimPoint();
     robotCam.getWorldDirection(dir);
+    const eye = new Vector3();
+    robotCam.getWorldPosition(eye);
     const joints = handles.arm;
     return {
       mount: {x: pos.x, y: pos.y, z: pos.z},
+      eye: {x: eye.x, y: eye.y, z: eye.z},
+      fov: robotCam.fov,
       target: {x: target.x, y: target.y, z: target.z},
       dir: {x: dir.x, y: dir.y, z: dir.z},
       parent: robotCam.parent?.name || robotCam.parent?.type || "",
@@ -1138,9 +1224,9 @@ export function createRoom(canvas, context, light) {
     };
   }
 
-  function setCamera(next) {
+  function setCamera() {
     holdFrame = false;
-    if (next === "orbit" || next === "follow" || next === "shoulder" || next === "eye") mode = next;
+    mode = "orbit";
     if (allow) {
       renderAll(instant() ? 1 : 0);
       startLoop();

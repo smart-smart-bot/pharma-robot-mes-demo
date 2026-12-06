@@ -5,7 +5,7 @@
     dock: {x: 118, y: 286},
     corridor: {x: 300, y: 286},
     airlock: {x: 486, y: 168},
-    quarantine: {x: 430, y: 210},
+    quarantine: {x: 200, y: 268},
   };
   const slotX = {1: 118, 2: 176, 3: 78, 4: 210};
 
@@ -23,9 +23,13 @@
       </g>
       <g fill="#8fb3a4" font-size="18" font-family="Segoe UI, Arial, sans-serif">
         <text x="44" y="62">Warehouse rack</text>
-        <text x="44" y="308">Corridor</text>
+        <text x="44" y="248">Corridor</text>
         <text x="408" y="62">Prep room</text>
         <text x="408" y="150">Pass-through</text>
+      </g>
+      <g>
+        <rect x="150" y="292" width="100" height="28" fill="#8a3428" stroke="#f0c2b4"/>
+        <text x="162" y="311" fill="#fff6f2" font-size="14" font-family="Segoe UI, Arial, sans-serif">REJ-01</text>
       </g>
       <g id="pf-robot" transform="translate(118 286)">
         <rect x="-16" y="-12" width="32" height="22" rx="4" fill="#e7eee4" stroke="#143038"/>

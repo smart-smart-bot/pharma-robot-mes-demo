@@ -9,7 +9,7 @@
   const stageLabels = {schedule: "Schedule", erp: "ERP", mes: "MES", robot: "Robot", ready: "Batch ready"};
   const locations = {
     dock: "Fleet dock", rack: "Warehouse rack", corridor: "Corridor",
-    airlock: "Prep room pass-through", quarantine: "Reject bay",
+    airlock: "Prep room pass-through", quarantine: "Reject rack",
   };
   let architecture = false;
   let shownSignature = null;

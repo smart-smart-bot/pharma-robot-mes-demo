@@ -227,7 +227,7 @@ def full_run(page, origin):
     check(any(row["action"] == "Expired container quarantined" for row in current["audit"]), "expired container was not quarantined")
     locations = [row["newValue"] for row in current["audit"] if row["action"] == "Location ID scanned"]
     check(any("STG-PT-01" in value for value in locations), "staging location STG-PT-01 was not scanned")
-    check(any("QTN-01" in value for value in locations), "reject location QTN-01 was not scanned")
+    check(any("REJ-01" in value for value in locations), "reject location REJ-01 was not scanned")
     check(any(row["action"] == "Destination check passed" for row in current["audit"]), "destination check was not recorded")
     check(any(row["action"] == "FEFO check passed" and "LOT-K3302" in row["newValue"] for row in current["audit"]),
           "the replacement lot was not scanned")

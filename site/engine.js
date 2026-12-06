@@ -430,7 +430,7 @@
       newValue: scanned.lot + " · expired · slot " + scanned.slot,
       reason: "MATERIAL_EXPIRED", protocol: "OPC UA",
     }, ["Attributable", "Original"]);
-    run.summary = robot + " picked the expired container to move it to the reject bay.";
+    run.summary = robot + " picked the expired container to move it to the reject rack.";
   }
 
   function driveReject() {
@@ -440,14 +440,14 @@
     run.dwell = "align";
     setPose(pose("quarantine", scanned.slot, "drive", "gripper", scanned.lot, ["expired"], {
       subjectSlot: scanned.slot, expiredSlot: scanned.slot, expiredKind: "record", highlight: "corridor",
-      locationId: "QTN-01",
+      locationId: "REJ-01",
     }));
-    append(robot, "Driving to reject bay", {
+    append(robot, "Driving to reject rack", {
       oldValue: "Warehouse rack slot " + scanned.slot,
-      newValue: "Corridor, then reject bay",
+      newValue: "Corridor, then reject rack REJ-01",
       reason: "MATERIAL_EXPIRED", protocol: "MQTT",
     }, ["Contemporaneous", "Attributable"]);
-    run.summary = robot + " is carrying " + scanned.lot + " to the reject bay via the corridor.";
+    run.summary = robot + " is carrying " + scanned.lot + " to reject rack REJ-01 via the corridor.";
   }
 
   function scanReject() {
@@ -456,18 +456,18 @@
     run.dwell = "location";
     setPose(pose("quarantine", scanned.slot, "scanLocation", "gripper", scanned.lot, ["expired"], {
       subjectSlot: scanned.slot, expiredSlot: scanned.slot, expiredKind: "record", highlight: "corridor",
-      locationId: "QTN-01",
+      locationId: "REJ-01",
     }));
     const image = "FRAME-" + String(run.audit.length + 1).padStart(3, "0");
     const scan = append(robot, "Location ID scanned", {
-      newValue: "QTN-01 · " + image,
+      newValue: "REJ-01 · " + image,
       protocol: "OPC UA",
     }, ["Original", "Contemporaneous"]);
     append("MES-01", "Destination check passed", {
-      newValue: "QTN-01 matches the reject bay",
+      newValue: "REJ-01 matches the reject rack",
       link: scan.id, protocol: "MES", outcome: "pass",
     }, ["Accurate", "Consistent"]);
-    run.summary = "Reject location QTN-01 is confirmed.";
+    run.summary = "Reject location REJ-01 is confirmed.";
   }
 
   function placeReject() {
@@ -478,11 +478,11 @@
     run.dwell = "gap";
     setPose(pose("quarantine", scanned.slot, "place", "gripper", scanned.lot, ["expired"], {
       subjectSlot: scanned.slot, expiredSlot: scanned.slot, expiredKind: "record", highlight: "corridor",
-      locationId: "QTN-01",
+      locationId: "REJ-01",
     }));
     append(robot, "Expired container quarantined", {
       oldValue: scanned.lot + " held at rack slot " + scanned.slot,
-      newValue: scanned.lot + " placed at QTN-01",
+      newValue: scanned.lot + " placed at REJ-01",
       reason: "MATERIAL_EXPIRED", protocol: "OPC UA",
     }, ["Original", "Attributable"]);
     run.summary = "The expired kit is in quarantine. " + robot + " will pick replacement " + item.lot + ".";
