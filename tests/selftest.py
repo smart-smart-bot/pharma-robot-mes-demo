@@ -169,7 +169,10 @@ def sign_expired(page):
     check(page.locator("#sig-user").input_value() == REVIEWER, "reviewer id was not pre-filled")
     check(page.locator("#sig-password").input_value() == PASSWORD, "demo password was not pre-filled")
     check(page.locator("#sig-password").get_attribute("type") == "password", "password is not masked")
-    check(page.locator("#sign-submit").is_disabled(), "Sign was enabled before a reason was chosen")
+    check("AI-suggested" in page.locator("#reason-button").inner_text(), "AI suggestion was not pre-selected")
+    check("LOT-K1099" in page.locator("#sig-suggestion").inner_text()
+          and "LOT-K3302" in page.locator("#sig-suggestion").inner_text(), "AI rationale is missing")
+    check(not page.locator("#sign-submit").is_disabled(), "Sign was disabled for the AI-suggested reason")
     check(page.locator("#alarm").is_visible(), "expired alarm banner is hidden")
     panel = page.locator("#exceptions").inner_text()
     check("Open" in panel and "High" in panel and "Trip 3" in panel, "exceptions panel did not open the expiry")
@@ -191,14 +194,17 @@ def sign_expired(page):
     check(PASSWORD not in json.dumps(after), "password retained in state")
     closed = after["exceptions"][-1]
     check(closed["status"] == "Signed and closed" and closed["signer"] == REVIEWER, "exception was not signed and closed")
+    signed = [row for row in after["audit"] if row["action"] == "Exception signed"]
+    check(signed and "AI-suggested" in signed[-1]["newValue"] and "human-confirmed" in signed[-1]["newValue"],
+          "the audit did not record an AI-suggested reason confirmed by the reviewer")
 
 
 def full_run(page, origin):
     page.set_viewport_size({"width": 1440, "height": 960})
     page.goto(origin + "/?fast=1&view=2d")
-    banner = page.locator(".banner")
-    check(banner.is_visible() and "Prototype for illustration, not a validated system" in banner.inner_text(),
-          "prototype banner is missing")
+    check(page.locator(".banner").count() == 0, "the prototype banner is still on the page")
+    check("Prototype for illustration" not in page.locator("body").inner_text(), "prototype wording is still on the page")
+    check("Fictional materials, people and records." in page.locator("footer").inner_text(), "fictional footer is missing")
     check("MES x Robotics: Material Staging" in page.locator("h1").inner_text(), "title was not updated")
     check("lights-out" not in page.locator("body").inner_text().lower(), "lights-out wording is still on the page")
     check(page.locator("#auto-play").get_attribute("aria-pressed") == "true", "the run did not start on load")
@@ -307,8 +313,20 @@ def chromium(origin, *, webgl=True):
         browser.close()
 
 
+def collision_audit(page, origin):
+    page.set_viewport_size({"width": 1280, "height": 800})
+    page.goto(origin + "/?fast=1&view=3d")
+    page.locator("#cleanroom-3d").wait_for(state="visible", timeout=30000)
+    report = page.evaluate("() => window.cleanroomView.collisionAudit()")
+    check(report and report["ok"] and report["hits"] == 0,
+          f"robot or container intersects static geometry: {report}")
+    print(f"PASS collision audit: {report['samples']} samples, {report['hits']} hits, clearance {report['clearance']} m")
+    return report
+
+
 def run():
     with preview() as origin, chromium(origin) as page:
+        collision_audit(page, origin)
         scene_views(page, origin)
         full_run(page, origin)
         architecture_motion(page, origin)

@@ -168,6 +168,8 @@ export function mountFloorViewer() {
     motionSettled: () => (room ? room.motionSettled() : true),
     camDebug: () => (room ? room.camDebug() : null),
     motionDebug: () => (room ? room.motionDebug() : null),
+    collisionAudit: () => (room ? room.collisionAudit() : {ok: false, hits: 1, samples: 0, detail: ["no room"]}),
+    frameCarry: () => room?.frameCarry(),
   };
   controls.hidden = false;
   const requested = new URLSearchParams(location.search).get("view");

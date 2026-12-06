@@ -353,6 +353,11 @@
       box.hidden = false;
       box.replaceChildren(element("strong", "Expected " + evidence.expected), element("p", "Observed " + evidence.observed));
     } else box.hidden = true;
+    const suggestion = $("sig-suggestion");
+    if (pending.suggested) {
+      suggestion.hidden = false;
+      suggestion.textContent = "AI-suggested: " + pending.suggested.rationale;
+    } else suggestion.hidden = true;
     if (shownSignature !== pending) {
       chosenReason = "";
       $("reason-button").textContent = "Choose a reason";
@@ -363,6 +368,7 @@
       $("sign-submit").disabled = true;
       $("sig-error").hidden = true;
       shownSignature = pending;
+      if (pending.suggested) chooseReason(pending.suggested.reason, pending.suggested.label);
     }
     if (!dialog.open) dialog.showModal();
   }
