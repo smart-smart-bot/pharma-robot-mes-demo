@@ -62,6 +62,7 @@ function normalize(stateOrStop, slot) {
 
 function baseTarget(state) {
   if (state.stop === "dock") return {x: -1.25, z: 1.58, yaw: 0};
+  if (state.stop === "quarantine") return {x: 1.2, z: 1.62, yaw: Math.PI / 2};
   if (state.stop === "airlock") return LAYOUT.airlock;
   if (state.stop === "corridor") return LAYOUT.corridor;
   const x = LAYOUT.slotX[state.slot] || LAYOUT.slotX[1];
@@ -218,7 +219,6 @@ export function createRoom(canvas, context, light) {
       const carryingThis = state.payload !== "shelf" && slot === subject && slot !== state.wrongSlot && slot !== state.expiredSlot;
       drum.visible = !carryingThis;
       const map = slot === state.wrongSlot ? (handles.maps.newerHold || handles.maps.wrong)
-        : slot === state.expiredSlot ? (state.expiredKind === "record" ? handles.maps.expiredE : handles.maps.expiredA)
         : (handles.maps.slot && handles.maps.slot[slot]) || handles.maps.good;
       const label = drum.userData.label;
       if (label.material.map !== map) {
@@ -237,6 +237,8 @@ export function createRoom(canvas, context, light) {
     if (state.expiredSlot && handles.drums[state.expiredSlot]) {
       const drum = handles.drums[state.expiredSlot];
       handles.flag.visible = true;
+      const pulse = state.faults.includes("expired") && !instant() ? 0.82 + 0.28 * Math.abs(Math.sin(performance.now() / 160)) : 1;
+      handles.flag.scale.setScalar(pulse);
       handles.flag.position.set(drum.position.x + 0.02, drum.position.y + 0.18, drum.position.z);
     } else handles.flag.visible = false;
     const stuck = state.faults.includes("stuck") && state.phase === "stuck";
@@ -309,6 +311,7 @@ export function createRoom(canvas, context, light) {
     if (Math.abs(joints.j3.rotation.x - arm.j3) > 0.02) return false;
     if (mode !== "orbit" && camera.position.distanceTo(desired) > 0.04) return false;
     if (!instant() && state.phase === "scan") return false;
+    if (!instant() && state.faults.includes("expired") && state.phase === "scan") return false;
     if (!instant() && state.phase === "stuck") return false;
     return true;
   }
@@ -402,7 +405,9 @@ export function createRoom(canvas, context, light) {
     const conf = hud.confidence || "";
     overlayCtx.fillText(conf, panel.x + panel.w - overlayCtx.measureText(conf).width - 10, panel.y + 18);
     if (hud.aiming) {
-      const color = hud.mismatch ? "#ff6a60" : hud.expired ? "#ffc46b" : "#9af0c8";
+      const flash = hud.expired && !instant() ? 0.55 + 0.45 * Math.abs(Math.sin(performance.now() / 160)) : 1;
+      const color = hud.mismatch ? "#ff6a60" : hud.expired ? "#ff3b30" : "#9af0c8";
+      overlayCtx.globalAlpha = flash;
       const boxW = panel.view.w * 0.56;
       const boxH = panel.view.h * 0.62;
       const boxX = panel.view.x + (panel.view.w - boxW) / 2;
@@ -419,6 +424,7 @@ export function createRoom(canvas, context, light) {
       overlayCtx.font = "700 11px Consolas, monospace";
       overlayCtx.fillStyle = color;
       overlayCtx.fillText(hud.status, boxX, boxY - 4);
+      overlayCtx.globalAlpha = 1;
     }
     if (state.phase === "scan") {
       const travel = instant() ? 0.42 : (performance.now() / 850) % 1;

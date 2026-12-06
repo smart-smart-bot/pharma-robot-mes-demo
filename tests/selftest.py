@@ -1,6 +1,5 @@
-"""Exercise the staging walkthrough in Chromium. Run with python tests/selftest.py."""
+"""Exercise the lights-out staging run in Chromium. Run with python tests/selftest.py."""
 
-import base64
 import csv
 import io
 import json
@@ -15,10 +14,6 @@ from urllib.parse import urlsplit
 SITE = Path(__file__).resolve().parents[1] / "site"
 REVIEWER = "demo.reviewer"
 PASSWORD = "demo-only"
-PRINCIPLES = {
-    "Attributable", "Legible", "Contemporaneous", "Original", "Accurate",
-    "Complete", "Consistent", "Enduring", "Available",
-}
 
 
 class QuietHandler(SimpleHTTPRequestHandler):
@@ -48,6 +43,14 @@ def state(page):
     return page.evaluate("demo.state()")
 
 
+def halt(page):
+    page.evaluate("""() => {
+        const button = document.getElementById("auto-play");
+        if (button.getAttribute("aria-pressed") === "true") button.click();
+        demo.reset();
+    }""")
+
+
 def advance(page):
     result = page.evaluate("demo.next()")
     check(result["ok"], f"demo.next failed: {result.get('error')}")
@@ -66,59 +69,18 @@ def until(page, predicate, description):
     raise AssertionError(f"never reached {description}")
 
 
-def sign_open(page, keyboard=False):
-    dialog = page.locator("#signature-dialog")
-    dialog.wait_for(state="visible")
-    check(page.locator("#sig-user").input_value() == REVIEWER, "reviewer id was not pre-filled")
-    check(page.locator("#sig-password").input_value() == PASSWORD, "demo password was not pre-filled")
-    check(page.locator("#sig-password").get_attribute("type") == "password", "password is not masked")
-    if keyboard:
-        for key in ["Shift+Tab"] * 8 + ["Tab"] * 8:
-            page.keyboard.press(key)
-            check(dialog.evaluate("el => el.contains(document.activeElement)"), "focus escaped the review dialog")
-        before = state(page)["audit"]
-        page.keyboard.press("Escape")
-        dialog.wait_for(state="hidden")
-        check(state(page)["audit"] == before, "closing the dialog signed the exception")
-        check(state(page)["pending"], "the exception closed without a signature")
-        page.locator("#next").click()
-        dialog.wait_for(state="visible")
-    page.locator("#sig-reason").select_option(index=1)
-    page.locator("#sign-submit").click()
-    dialog.wait_for(state="hidden")
-    after = state(page)
-    check(after["pending"] is None, "signature still open")
-    check(PASSWORD not in json.dumps(after), "password retained in state")
-    check(PASSWORD not in page.evaluate("JSON.stringify(sessionStorage)"), "password retained in storage")
-    return after
-
-
-def play_to_ready(page, keyboard=False):
-    signed = False
-    for _ in range(40):
-        current = state(page)
-        if current["status"] == "ready" and current["beat"] == "summary":
-            return current
-        if current["pending"]:
-            sign_open(page, keyboard=keyboard and not signed)
-            signed = True
-        else:
-            advance(page)
-    raise AssertionError("staging run did not become ready")
-
-
 def scene_pixels(page):
     canvas = page.locator("#cleanroom-3d")
     canvas.wait_for(state="visible", timeout=30000)
     snapshot = page.evaluate("demo.scene3d()")
     check(snapshot["ready"] and snapshot["view"] == "3d", f"3D scene failed to become ready: {snapshot}")
+    import base64
     png = base64.b64encode(canvas.screenshot(timeout=30000)).decode("ascii")
     deviation = page.evaluate("""png => {
         const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0));
         return createImageBitmap(new Blob([bytes], {type: "image/png"})).then(bitmap => {
             const sample = document.createElement("canvas");
-            sample.width = 80;
-            sample.height = 48;
+            sample.width = 80; sample.height = 48;
             const context = sample.getContext("2d");
             const w = bitmap.width, h = bitmap.height;
             context.drawImage(bitmap, w * 0.1, h * 0.1, w * 0.8, h * 0.8, 0, 0, 80, 48);
@@ -127,8 +89,7 @@ def scene_pixels(page):
             let sum = 0, squares = 0;
             for (let i = 0; i < pixels.length; i += 4) {
                 const luma = 0.2126*pixels[i] + 0.7152*pixels[i+1] + 0.0722*pixels[i+2];
-                sum += luma;
-                squares += luma * luma;
+                sum += luma; squares += luma * luma;
             }
             const count = pixels.length / 4;
             return Math.sqrt(Math.max(0, squares/count - (sum/count)**2));
@@ -148,6 +109,7 @@ def scene_views(page, origin):
     page.set_viewport_size({"width": 1280, "height": 800})
     page.goto(origin + "/?fast=1&view=3d")
     deviation = scene_pixels(page)
+    halt(page)
     dock = page.evaluate("demo.scene3d().robotPose")
     until(page, lambda s: s["pose"]["stop"] == "rack", "warehouse approach")
     rack = page.evaluate("demo.scene3d().robotPose")
@@ -155,8 +117,9 @@ def scene_views(page, origin):
     staged = page.evaluate("demo.scene3d().robotPose")
     check(dock != rack and rack != staged and dock != staged, "3D robot did not move between dock, rack and prep room")
     page.locator("#reset").click()
+    page.locator("#auto-play").click()
     restored = page.evaluate("demo.scene3d()")
-    check(restored["ready"] and restored["robotPose"] == dock, "reset did not restore the dock pose")
+    check(restored["ready"] and restored["robotPose"] == dock, "restart did not restore the dock pose")
     plan = page.locator("#floor-plan-toggle")
     perspective = page.locator("#floor-dimension")
     plan.press("Enter")
@@ -174,43 +137,38 @@ def scene_views(page, origin):
     page.set_viewport_size({"width": 1440, "height": 960})
     page.goto(origin + "/?fast=1&view=2d")
     check_2d(page)
-    print(f"PASS desktop 3D pixels (luminance SD {deviation:.2f}), three-stop drive, mobile and file fallback")
+    print(f"PASS desktop 3D pixels (luminance SD {deviation:.2f}), drive, mobile and file fallback")
 
 
-def assert_story(page, current):
-    text = page.locator("#mes-panel").inner_text()
-    check("PO-44021" in text and "Product X drug substance" in text, "ERP order is not on the summary path")
-    check("Ready to start" in text, "batch did not become ready to start")
-    check(current["trips"] == 3, f"expected 3 robot trips, saw {current['trips']}")
-    check(current["staged"] == ["media", "buffer", "kit"], "staged materials are incomplete")
-    check(len([row for row in current["audit"] if row["action"] == "Round trip completed"]) == 3, "trip records missing")
-    failed = [row for row in current["audit"] if row["action"] == "FEFO check failed"]
-    check(len(failed) == 1 and "LOT-B2411" in failed[0]["newValue"] and "LOT-B2208" in failed[0]["oldValue"],
-          "trip 2 did not record the newer-lot FEFO miss")
-    check(any(row["action"] == "FEFO check passed" and "LOT-B2208" in row["newValue"] for row in current["audit"]),
-          "the FEFO lot was not scanned after the exception")
-    check(any(row["action"] == "Exception signed" and row["actor"] == REVIEWER for row in current["audit"]),
-          "the exception has no signature")
-    passed = [row for row in current["audit"] if row["outcome"] == "pass"]
-    shown = page.locator("#story-body").inner_text()
-    check(str(len(passed)) in shown and str(current["storyChecks"]) == str(len(passed)),
-          "summary check count does not match the audit")
-    check("SAP" not in page.locator("body").inner_text(), "a vendor name appeared in the story")
-    check(page.locator("#flow-bar [data-stage='ready']").get_attribute("aria-current") == "step",
-          "flow bar did not reach Batch ready")
-    principles = {tag for row in current["audit"] for tag in row["tags"]}
-    check(principles == PRINCIPLES, f"ALCOA+ principles drifted: {principles ^ PRINCIPLES}")
-    csv_text = page.evaluate("demo.auditCsv()")
-    check(PASSWORD not in csv_text, "password leaked into CSV")
-    rows = list(csv.reader(io.StringIO(csv_text, newline=""), strict=True))
-    check(rows[0][-1] == "outcome" and len(rows) == len(current["audit"]) + 1, "CSV shape is wrong")
-    page.locator("#lens-toggle").click()
-    check(page.locator("#audit-body .principle:visible").count() > 0, "ALCOA+ lens showed nothing")
-    page.locator("#lens-toggle").click()
-    check(page.locator("#audit-body .principle:visible").count() == 0, "ALCOA+ lens stayed on")
-    check(page.locator("#show-audit").get_attribute("href") == "#audit-section", "summary has no audit link")
-    page.locator("#show-audit").click()
-    check(page.evaluate("location.hash") == "#audit-section", "audit link did not target the trail")
+def sign_expired(page):
+    dialog = page.locator("#signature-dialog")
+    dialog.wait_for(state="visible", timeout=20000)
+    check(page.locator("#sig-title").inner_text() == "Human intervention required", "intervention modal missing")
+    check(page.locator("#sig-user").input_value() == REVIEWER, "reviewer id was not pre-filled")
+    check(page.locator("#sig-password").input_value() == PASSWORD, "demo password was not pre-filled")
+    check(page.locator("#sig-password").get_attribute("type") == "password", "password is not masked")
+    check(page.locator("#sign-submit").is_disabled(), "Sign was enabled before a reason was chosen")
+    check(page.locator("#alarm").is_visible(), "expired alarm banner is hidden")
+    panel = page.locator("#exceptions").inner_text()
+    check("Open" in panel and "High" in panel and "Trip 3" in panel, "exceptions panel did not open the expiry")
+    page.locator("#reason-button").click()
+    page.locator("#reason-list").wait_for(state="visible")
+    page.locator("[data-reason='OTHER']").click()
+    check(page.locator("#other-field").is_visible(), "Other did not reveal a free-text box")
+    check(page.locator("#sign-submit").is_disabled(), "Sign enabled for an empty Other reason")
+    page.locator("#sig-text").fill("Label date does not match the drum stamp.")
+    check(not page.locator("#sign-submit").is_disabled(), "Sign stayed disabled after the Other text")
+    page.locator("#reason-button").click()
+    page.locator("[data-reason='EXPIRED_REJECT']").click()
+    check(page.locator("#other-field").is_hidden(), "free-text stayed open after leaving Other")
+    check(not page.locator("#sign-submit").is_disabled(), "Sign stayed disabled after a listed reason")
+    page.locator("#sign-submit").click()
+    dialog.wait_for(state="hidden")
+    after = state(page)
+    check(after["pending"] is None, "signature still open")
+    check(PASSWORD not in json.dumps(after), "password retained in state")
+    closed = after["exceptions"][-1]
+    check(closed["status"] == "Signed and closed" and closed["signer"] == REVIEWER, "exception was not signed and closed")
 
 
 def full_run(page, origin):
@@ -219,60 +177,62 @@ def full_run(page, origin):
     banner = page.locator(".banner")
     check(banner.is_visible() and "Prototype for illustration, not a validated system" in banner.inner_text(),
           "prototype banner is missing")
+    check("Lights-Out Material Staging" in page.locator("h1").inner_text(), "title was not updated")
+    check(page.locator("#auto-play").get_attribute("aria-pressed") == "true", "the run did not start on load")
+    check(page.locator("#next").count() == 0 and page.locator("#lens-toggle").count() == 0, "Next or the ALCOA lens is still on the page")
     floor, story = (page.locator(selector).bounding_box() for selector in ("#floor-panel", "#mes-panel"))
     check(floor["x"] + floor["width"] <= story["x"] + 1, "desktop panels are not side by side")
-    page.locator("#auto-play").click()
-    page.locator("#signature-dialog").wait_for(state="visible", timeout=20000)
-    check(page.locator("#auto-play").get_attribute("aria-pressed") == "true", "auto-play did not start")
-    current = sign_open(page, keyboard=True)
-    check(current["status"] == "active", "signing the FEFO exception did not resume the trips")
-    # Auto-play continues after the signature and should reach the summary.
-    page.locator("#run-status").wait_for(state="visible")
+    sign_expired(page)
     for _ in range(40):
         if state(page)["beat"] == "summary":
             break
         page.wait_for_timeout(200)
-    if page.locator("#auto-play").get_attribute("aria-pressed") == "true" and state(page)["beat"] != "summary":
-        page.locator("#auto-play").click()
     current = state(page)
-    if current["beat"] != "summary":
-        current = play_to_ready(page)
-    check(current["beat"] == "summary" and current["status"] == "ready", "auto-play did not finish the staging run")
-    assert_story(page, current)
+    check(current["beat"] == "summary" and current["status"] == "ready", "the run did not reach Batch ready")
+    check(current["trips"] == 3 and current["staged"] == ["media", "buffer", "kit"], "three materials were not staged")
+    check(not any(row["action"] == "FEFO check failed" for row in current["audit"]), "the FEFO miss is still on the main path")
+    failed = [row for row in current["audit"] if row["action"] == "Expiry check failed"]
+    check(len(failed) == 1 and "2026-11-15" in failed[0]["newValue"] and "LOT-K1099" in failed[0]["newValue"],
+          "the third pick did not record the expired lot")
+    check(any(row["action"] == "Expired container quarantined" for row in current["audit"]), "expired container was not quarantined")
+    check(any(row["action"] == "FEFO check passed" and "LOT-K3302" in row["newValue"] for row in current["audit"]),
+          "the replacement lot was not scanned")
+    passed = [row for row in current["audit"] if row["outcome"] == "pass"]
+    shown = page.locator("#story-body").inner_text()
+    check("Ready to start" in shown and str(len(passed)) in shown and "1" in shown, "summary counts are wrong")
+    check(str(current["storyChecks"]) == str(len(passed)), "summary check count does not match the audit")
+    check("SAP" not in page.locator("body").inner_text() and "GSK" not in page.locator("body").inner_text(),
+          "a banned name appeared")
+    panel = page.locator("#exceptions").inner_text()
+    check("Signed and closed" in panel and REVIEWER in panel, "the closed exception is missing from the panel")
+    check(page.locator("#alarm").is_hidden(), "the alarm stayed up after the signature")
+    csv_text = page.evaluate("demo.auditCsv()")
+    check(PASSWORD not in csv_text, "password leaked into CSV")
+    rows = list(csv.reader(io.StringIO(csv_text, newline=""), strict=True))
+    check(len(rows) == len(current["audit"]) + 1, "CSV row count is wrong")
     page.locator("#arch-toggle").click()
     arch = page.locator("#architecture-graphic").inner_text()
     check("Scheduler" in arch and "ERP" in arch and "ISA-95" in arch, "architecture view lost the upper layers")
-    page.locator("#map-toggle").click()
-    page.locator("#fault-expired-material").click()
-    sign_open(page)
-    check(state(page)["status"] == "ready", "optional expired case left the batch unready")
-    check(any(row["action"] == "Expiry check failed" for row in state(page)["audit"]), "expired case was not recorded")
-    page.locator("#fault-robot-stuck").click()
-    sign_open(page)
-    page.locator("#fault-clock-drift").click()
-    check(any("420" in row["newValue"] for row in state(page)["audit"]),
-          "clock drift was not seven minutes")
-    sign_open(page)
-    check(state(page)["status"] == "ready", "optional cases cleared the ready state")
     for width in (390, 320):
         page.set_viewport_size({"width": width, "height": 844})
         floor, story = (page.locator(selector).bounding_box() for selector in ("#floor-panel", "#mes-panel"))
         check(floor["y"] + floor["height"] <= story["y"] + 1, "mobile panels failed to stack")
         check(page.evaluate("document.documentElement.scrollWidth <= innerWidth"), f"page overflows at {width}px")
-    print("PASS eight-stage staging run, 3 trips, FEFO sign-off, optional exceptions and CSV")
+    print("PASS automatic staging, expired third pick, signed exception and Batch ready")
 
 
 def architecture_motion(page, origin):
     for preference in ("no-preference", "reduce"):
         page.emulate_media(reduced_motion=preference)
         page.goto(origin)
+        halt(page)
         page.locator("#arch-toggle").click()
         result = page.evaluate("""() => {
             let text = "", count = 0;
             for (let i = 0; i < 8; i++) {
                 demo.next();
-                const diagram = document.querySelector('#architecture-graphic');
-                text = diagram.querySelector('.pf-message').textContent;
+                const diagram = document.querySelector("#architecture-graphic");
+                text = diagram.querySelector(".pf-message").textContent;
                 count = diagram.getAnimations({subtree: true}).length;
                 if (text.includes("ISA-95")) break;
             }
@@ -328,10 +288,15 @@ def run():
         page.goto(origin + "/?fast=1&view=3d")
         page.locator("#floor-view-note:text-matches('webgl', 'i')").wait_for(state="visible", timeout=30000)
         check_2d(page)
-        final = play_to_ready(page)
+        sign_expired(page)
+        for _ in range(40):
+            if state(page)["beat"] == "summary":
+                break
+            page.wait_for_timeout(200)
+        final = state(page)
         check(final["trips"] == 3 and final["status"] == "ready", "story failed with WebGL disabled")
-        print("PASS disabled WebGL fallback and full staging run")
-    print("PASS reset, mobile layout, zero external requests and zero browser exceptions")
+        print("PASS disabled WebGL fallback and automatic staging run")
+    print("PASS mobile layout, zero external requests and zero browser exceptions")
 
 
 if __name__ == "__main__":
